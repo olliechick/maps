@@ -1,0 +1,28 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# If the service worker isn't installed yet, a share lands here as a POST; send it home.
+[[redirects]]
+  from = "/share-target"
+  to = "/?shared=0"
+  status = 303
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Permissions-Policy = "geolocation=(self), screen-wake-lock=(self), camera=(), microphone=()"
+    X-Content-Type-Options = "nosniff"

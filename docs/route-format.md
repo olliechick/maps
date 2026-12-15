@@ -1,0 +1,39 @@
+# Route format (`maps-route`, version 1)
+
+A route is one JSON file. Any tool can write one; the app also reads plain GPX and GeoJSON.
+
+```json
+{
+  "format": "maps-route",
+  "version": 1,
+  "name": "Commute via the river",
+  "created": "2026-12-15T07:30:00Z",
+  "line": [[172.6271, -43.5308], [172.6265, -43.5301]],
+  "distance_m": 9420,
+  "new_m": 3150,
+  "segments": [{ "from": 0, "to": 41, "new": false }, { "from": 41, "to": 88, "new": true, "name": "Example St" }],
+  "turns": [{ "i": 41, "type": "left", "street": "Example St", "instruction": "Turn left onto Example St" }],
+  "pathChoices": [{ "i": 120, "chosen": "fine gravel by the river", "chosenSurface": "fine_gravel", "other": "sealed path", "otherSurface": "asphalt", "otherSide": "left" }],
+  "deadEnds": [{ "from": 200, "turn": 214, "to": 228, "street": "Example Pl" }]
+}
+```
+
+Everything points into `line` by **vertex index**, not by distance, so tools don't have to agree on how to measure distance.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `format`, `version` | yes | Always `"maps-route"` and `1`. |
+| `name` | yes | Shown in the route list. |
+| `line` | yes | `[longitude, latitude]` pairs (WGS84, GeoJSON order), at least two. |
+| `created`, `source` | no | ISO date; free-text producer name. |
+| `distance_m`, `new_m` | no | Total and new metres. The app computes `distance_m` from `line` if missing, and `new_m` from `segments`. |
+| `segments` | no | Ranges of vertices (`from` ≤ `to`) flagged `new: true` for roads not yet ridden (e.g. Wandrer "untravelled"). Gaps count as not new. |
+| `turns` | no | Manoeuvres at vertex `i`. `type` is one of `depart`, `straight`, `slight-left`, `left`, `sharp-left`, `slight-right`, `right`, `sharp-right`, `keep-left`, `keep-right`, `u-turn`, `roundabout`, `arrive`. `street` is the street you turn onto; `exit` is the roundabout exit (1-based); `instruction` overrides the generated text. Without turns the app shows "Follow the line". |
+| `pathChoices` | no | Where two paths run side by side. `chosen` and `other` are short descriptions; `otherSide` (`left`/`right`) is where the path *not* to take is, relative to the direction of travel. `*Surface` uses OSM `surface` values. |
+| `deadEnds` | no | Out-and-backs on no-exit streets: enter at `from`, turn around at `turn`, leave at `to`. The app says "Dead end: ride to the end and come back" instead of a generic U-turn. |
+
+Unknown fields are ignored. Indices outside `line` are clamped.
+
+## GPX export
+
+The app exports a plain track plus one waypoint per path choice, for OsmAnd and similar apps. It adds no turn waypoints, because OsmAnd reads every waypoint aloud.

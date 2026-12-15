@@ -1,0 +1,40 @@
+# Maps
+
+Big, sun-readable bike navigation for routes you load yourself. A static PWA with no backend: routes are parsed in the browser and kept in that browser's IndexedDB. **Your routes never leave your phone.**
+
+Live at https://maps.olliechick.co.nz (once deployed).
+
+## What works
+
+- Load routes from a file (GPX, GeoJSON, or the [route format](docs/route-format.md)), drag and drop, a `?route=<https url>` link (fetched in the browser, CORS needed), or the Android share sheet.
+- Saved routes: rename, delete, export GPX for OsmAnd (path-choice waypoints only), export the route file, back up and restore everything.
+- Ride screen: follows GPS, keeps the screen awake, heading-up or north-up, a large next-turn panel, path-choice banner with a zoomed inset, "Dead end: ride to the end and come back", an off-route warning past 25 m with a dashed line back, and optional spoken prompts.
+- A plain GPX has no turns yet, so it rides in "Follow the line" mode. Map-matching comes in milestone 4.
+
+## Develop
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # unit tests (Node's built-in runner)
+npm run build      # type-check and build to dist/
+```
+
+To try the ride screen without riding, load the demo route and pick **⋯ → Simulate ride**.
+
+The map uses [OpenFreeMap](https://openfreemap.org) vector tiles (free, no key) with OpenStreetMap data. The service worker caches up to 4000 tiles.
+
+## Private data
+
+Never commit personal routes, home or work locations, planner settings or Wandrer exports. Keep them in `routes/`, `private/` or `out/`, which `.gitignore` excludes.
+
+## Deploy
+
+1. **GitHub**: create the repo yourself (for example `olliechick/maps`) and decide whether it is public. Then:
+   ```bash
+   git remote add origin git@github.com:olliechick/maps.git
+   git push -u origin main
+   ```
+2. **Netlify**: Add new site → Import from Git → pick the repo. `netlify.toml` sets the build (`npm run build`, publish `dist`).
+3. **DNS at OnlyDomains**: add a `CNAME` record `maps` → `<new-site>.netlify.app`.
+4. **Netlify → Domain management**: add `maps.olliechick.co.nz` as a custom domain and let Netlify issue the HTTPS certificate. GPS needs HTTPS.

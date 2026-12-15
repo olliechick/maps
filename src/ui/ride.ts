@@ -1,0 +1,310 @@
+import * as maplibregl from 'maplibre-gl';
+import type { GeoJSONSource } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
+import {
+  activeChoice, activeDeadEnd, newRanges, nextTurn, OFF_ROUTE_M, prepare, routeBearing, snap,
+  type PlacedTurn, type Prepared,
+} from '../route/nav.ts';
+import type { LngLat } from '../route/types.ts';
+import { loadSettings, saveSettings } from '../settings.ts';
+import type { SavedRoute } from '../store.ts';
+import { arrowSvg, turnLabel } from './arrows.ts';
+import { h } from './dom.ts';
+
+maplibregl.setWorkerUrl(workerUrl);
+
+const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff' };
+
+// OpenFreeMap: free vector tiles with no key. Positron is pale, so the route stands out.
+const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
+
+/** Darken roads and labels so they survive direct sun. */
+function tuneBasemap(map: maplibregl.Map) {
+  const set = (id: string, prop: string, value: unknown) => { if (map.getLayer(id)) map.setPaintProperty(id, prop as 'line-color', value as string); };
+  set('background', 'background-color', '#ffffff');
+  set('highway_minor', 'line-color', '#bdbdbd');
+  set('highway_path', 'line-color', '#9e9e9e');
+  set('highway_major_casing', 'line-color', '#8a8a8a');
+  set('highway_major_inner', 'line-color', '#e6e6e6');
+  set('building', 'fill-color', '#ececec');
+  for (const layer of map.getStyle().layers) {
+    if (layer.type !== 'symbol') continue;
+    set(layer.id, 'text-color', '#000000');
+    set(layer.id, 'text-halo-color', '#ffffff');
+    set(layer.id, 'text-halo-width', 2);
+  }
+}
+
+function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
+  const hasSegments = !!prep.doc.segments?.length;
+  const lineFeature = (coords: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } });
+  map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
+  map.addSource('new', {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: newRanges(prep).map(([a, b]) => lineFeature(sliceByDistance(prep.line, prep.cum, a, b))) },
+  });
+  map.addSource('done', { type: 'geojson', data: lineFeature([]) });
+  map.addSource('back', { type: 'geojson', data: lineFeature([]) });
+  const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
+  const w = (base: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, base * 0.35, 17, base, 20, base * 2.2] as unknown as number;
+  map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(17) } });
+  map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': hasSegments ? COLOURS.ridden : COLOURS.route, 'line-width': w(11) } });
+  map.addLayer({ id: 'route-new', type: 'line', source: 'new', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(11) } });
+  map.addLayer({ id: 'route-done', type: 'line', source: 'done', layout: lineLayout, paint: { 'line-color': COLOURS.done, 'line-width': w(11) } });
+  map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
+}
+
+export interface RideOptions { simulate?: boolean; onExit: () => void }
+
+export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions) {
+  const prep = prepare(saved.doc);
+  const settings = loadSettings();
+
+  const arrow = h('div', { class: 'arrow' });
+  const dist = h('div', { class: 'dist' });
+  const street = h('div', { class: 'street' });
+  const panel = h('div', { class: 'turn-panel' }, arrow, h('div', { class: 'turn-text' }, dist, street));
+  const banner = h('div', { class: 'banner', hidden: true });
+  const mapEl = h('div', { class: 'ride-map' });
+  const inset = h('div', { class: 'inset', hidden: true });
+  const status = h('div', { class: 'gps-status' }, opts.simulate ? 'Simulating' : 'Waiting for GPS…');
+  const remaining = h('div', { class: 'remaining' });
+  const recenter = h('button', { class: 'recenter', hidden: true }, 'Recentre');
+  const orientBtn = h('button', { 'aria-label': 'Map orientation' });
+  const voiceBtn = h('button', { 'aria-label': 'Voice' });
+  const exitBtn = h('button', { 'aria-label': 'End ride' }, '✕');
+  const bar = h('div', { class: 'ride-bar' }, exitBtn, remaining, orientBtn, voiceBtn);
+  const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, recenter), bar);
+  app.replaceChildren(root);
+
+  const map = new maplibregl.Map({
+    container: mapEl,
+    style: STYLE_URL,
+    center: prep.line[0],
+    zoom: 17,
+    bearing: settings.orientation === 'heading' ? routeBearing(prep, 0) : 0,
+    attributionControl: { compact: true },
+    pitchWithRotate: false,
+    maxPitch: 0,
+    // Lets dev screenshots capture the WebGL canvas; off in production for speed.
+    canvasContextAttributes: { preserveDrawingBuffer: import.meta.env.DEV },
+  });
+  map.touchZoomRotate.disableRotation();
+  if (import.meta.env.DEV) (window as unknown as { rideMap: unknown }).rideMap = map;
+  const markerEl = h('div', { class: 'me' });
+  markerEl.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#000" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/></svg>';
+  const marker = new maplibregl.Marker({ element: markerEl, rotationAlignment: 'map' }).setLngLat(prep.line[0]).addTo(map);
+  let loaded = false;
+  map.on('load', () => { tuneBasemap(map); addRouteLayers(map, prep); loaded = true; render(); });
+
+  // State
+  let at: number | undefined;
+  let pos: LngLat | undefined;
+  let heading = 0;
+  let offRoute = false;
+  let offCount = 0;
+  let followPausedUntil = 0;
+  let arrived = false;
+  const spoken = new Set<string>();
+
+  map.on('dragstart', () => { followPausedUntil = Date.now() + 15000; recenter.hidden = false; });
+  recenter.addEventListener('click', () => { followPausedUntil = 0; recenter.hidden = true; render(); });
+
+  function updateButtons() {
+    orientBtn.textContent = settings.orientation === 'heading' ? '⬆ Ahead' : 'N Up';
+    voiceBtn.textContent = settings.voice ? '🔊' : '🔇';
+  }
+  orientBtn.addEventListener('click', () => { settings.orientation = settings.orientation === 'heading' ? 'north' : 'heading'; saveSettings(settings); updateButtons(); render(); });
+  voiceBtn.addEventListener('click', () => {
+    settings.voice = !settings.voice; saveSettings(settings); updateButtons();
+    if (settings.voice) say('Voice on');
+    else speechSynthesis?.cancel();
+  });
+  updateButtons();
+
+  function say(text: string) {
+    if (!settings.voice || !('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-NZ';
+    u.rate = 1.05;
+    speechSynthesis.speak(u);
+  }
+  const sayOnce = (key: string, text: string) => { if (!spoken.has(key)) { spoken.add(key); say(text); } };
+
+  function turnWords(t: PlacedTurn): { main: string; sub: string; speech: string } {
+    if (t.deadEnd) return { main: 'Dead end', sub: 'Ride to the end and come back', speech: `Dead end${t.street ? ` on ${t.street}` : ''}. Ride to the end and come back.` };
+    if (t.type === 'arrive') return { main: 'Arrive', sub: 'End of route', speech: 'You have arrived.' };
+    const label = t.type === 'roundabout' ? `Roundabout exit ${t.exit ?? 1}` : turnLabel(t.type);
+    return { main: t.street || label, sub: t.street ? label : '', speech: t.instruction || `${label}${t.street ? ` onto ${t.street}` : ''}` };
+  }
+
+  function render() {
+    // Turn panel
+    if (arrived) {
+      arrow.innerHTML = arrowSvg('arrive');
+      dist.textContent = 'Arrived';
+      street.textContent = saved.name;
+    } else if (at === undefined) {
+      arrow.innerHTML = arrowSvg('follow');
+      dist.textContent = formatDistance(prep.total);
+      street.textContent = 'Start: ride to the line';
+    } else if (offRoute && pos) {
+      const fix = snap(prep, pos, at);
+      const b = bearing(pos, fix.point);
+      arrow.innerHTML = arrowSvg('follow');
+      arrow.style.transform = `rotate(${b - map.getBearing()}deg)`;
+      dist.textContent = formatDistance(fix.dist);
+      street.textContent = `Route is ${compass(b)}`;
+    } else {
+      arrow.style.transform = '';
+      const t = nextTurn(prep, at);
+      if (t) {
+        const w = turnWords(t);
+        arrow.innerHTML = arrowSvg(t.type);
+        dist.textContent = formatDistance(Math.max(0, t.at - at));
+        street.textContent = w.main + (w.sub ? ` · ${w.sub}` : '');
+        const d = t.at - at;
+        if (d < 200 && d > 80) sayOnce(`far-${t.at}`, `In ${Math.round(d / 50) * 50} metres, ${w.speech}`);
+        if (d <= 40) sayOnce(`near-${t.at}`, w.speech);
+      } else {
+        arrow.innerHTML = arrowSvg('follow');
+        dist.textContent = formatDistance(prep.total - at);
+        street.textContent = prep.turns.length ? 'To the finish' : 'Follow the line';
+      }
+    }
+    if (!offRoute) arrow.style.transform = '';
+    remaining.textContent = at === undefined ? formatDistance(prep.total) : `${formatDistance(Math.max(0, prep.total - at))} left`;
+
+    // Banner: off route > path choice > dead end
+    const choice = at !== undefined && !offRoute ? activeChoice(prep, at) : undefined;
+    const dead = at !== undefined && !offRoute ? activeDeadEnd(prep, at) : undefined;
+    if (offRoute) {
+      showBanner('off', 'Off route', 'Follow the dashed line back');
+      sayOnce(`off-${Math.round((at ?? 0) / 100)}`, 'Off route.');
+    } else if (choice) {
+      showBanner('choice', `Take the ${choice.chosen}`, `Not the ${choice.other} on your ${choice.otherSide}`);
+      sayOnce(`choice-${choice.at}`, `Path choice. Take the ${choice.chosen}, not the ${choice.other} on your ${choice.otherSide}.`);
+      showInset(prep.line[choice.i]);
+    } else if (dead) {
+      showBanner('dead', 'Dead end ahead', `${dead.street ? `${dead.street}: ` : ''}ride to the end and come back`);
+    } else {
+      banner.hidden = true;
+    }
+    if (!choice) hideInset();
+
+    if (!loaded) return;
+    // Map layers
+    if (at !== undefined) {
+      (map.getSource('done') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: sliceByDistance(prep.line, prep.cum, 0, at) } });
+    }
+    const offFix = offRoute && pos && at !== undefined ? snap(prep, pos, at) : undefined;
+    const back = offFix && pos ? [pos, offFix.point] : [];
+    (map.getSource('back') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: back } });
+
+    // Camera: when off route, zoom out far enough to show the way back.
+    const offZoom = offFix ? Math.max(13, Math.min(17, 17 - Math.log2(Math.max(60, offFix.dist) / 60))) : undefined;
+    if (pos) {
+      marker.setLngLat(pos).setRotation(heading);
+      if (Date.now() > followPausedUntil) {
+        map.easeTo({
+          center: pos,
+          bearing: settings.orientation === 'heading' ? heading : 0,
+          zoom: offZoom ?? Math.max(map.getZoom() < 15 ? 17 : map.getZoom(), 15),
+          padding: { top: Math.round(mapEl.clientHeight * 0.35), bottom: 0, left: 0, right: 0 },
+          duration: 900,
+          easing: (t: number) => t,
+        });
+      }
+    }
+  }
+
+  function showBanner(kind: string, title: string, detail: string) {
+    banner.hidden = false;
+    banner.className = `banner ${kind}`;
+    banner.replaceChildren(h('strong', {}, title), h('span', {}, detail));
+  }
+
+  let insetMap: maplibregl.Map | undefined;
+  function showInset(center: LngLat) {
+    inset.hidden = false;
+    if (insetMap) return;
+    insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 18.5, interactive: false, attributionControl: false, bearing: map.getBearing() });
+    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep); } });
+  }
+  function hideInset() {
+    inset.hidden = true;
+    insetMap?.remove();
+    insetMap = undefined;
+  }
+
+  function onPosition(p: LngLat, accuracy: number, gpsHeading?: number | null, speed?: number | null) {
+    pos = p;
+    const fix = snap(prep, p, at);
+    const threshold = Math.max(OFF_ROUTE_M, Math.min(accuracy, 40));
+    if (fix.dist > threshold) offCount++; else offCount = 0;
+    offRoute = offCount >= 2;
+    if (!offRoute) {
+      // Don't let a single noisy fix drag progress backwards.
+      at = at === undefined ? fix.at : fix.at < at - 30 ? fix.at : Math.max(fix.at, at - 5);
+      heading = routeBearing(prep, at);
+    } else if (gpsHeading != null && (speed ?? 0) > 1) {
+      heading = gpsHeading;
+    }
+    if (at !== undefined && at > prep.total - 20 && !offRoute) {
+      if (!arrived) say('You have arrived.');
+      arrived = true;
+    }
+    status.textContent = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
+    status.hidden = !status.textContent;
+    render();
+  }
+
+  if (import.meta.env.DEV) Object.assign(window, { rideDebug: { onPosition, prep } });
+
+  // Position source
+  let watchId: number | undefined;
+  let simTimer: ReturnType<typeof setInterval> | undefined;
+  if (opts.simulate) {
+    let s = 0;
+    simTimer = setInterval(() => {
+      s = Math.min(prep.total, s + 4); // ~29 km/h at 2 ticks/s, to keep demos short
+      onPosition(pointAt(prep.line, prep.cum, s).point, 5);
+      if (s >= prep.total) clearInterval(simTimer);
+    }, 500);
+  } else if ('geolocation' in navigator) {
+    watchId = navigator.geolocation.watchPosition(
+      (p) => onPosition([p.coords.longitude, p.coords.latitude], p.coords.accuracy, p.coords.heading, p.coords.speed),
+      (err) => {
+        status.hidden = false;
+        status.textContent = err.code === err.PERMISSION_DENIED ? 'Location blocked. Allow location for this site.' : 'No GPS signal yet…';
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 },
+    );
+  } else {
+    status.textContent = 'This browser has no GPS access.';
+  }
+
+  // Keep the screen on
+  let wakeLock: WakeLockSentinel | undefined;
+  const requestWake = async () => {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch { /* not allowed */ }
+  };
+  const onVisible = () => { if (document.visibilityState === 'visible') requestWake(); };
+  document.addEventListener('visibilitychange', onVisible);
+  requestWake();
+
+  exitBtn.addEventListener('click', () => {
+    if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
+    clearInterval(simTimer);
+    document.removeEventListener('visibilitychange', onVisible);
+    wakeLock?.release().catch(() => {});
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    hideInset();
+    map.remove();
+    opts.onExit();
+  });
+
+  render();
+}

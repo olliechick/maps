@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+.env*
+.netlify/
+
+# Personal data: never commit routes, home/work locations, planner config or Wandrer exports.
+routes/
+private/
+out/
+*.wandrer.geojson

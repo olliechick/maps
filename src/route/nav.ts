@@ -1,0 +1,92 @@
+// Route progress: where the rider is along the line, what's next, and whether they're off route.
+import { bearing, cumulative, pointAt, projectOnSegment } from './geo.ts';
+import type { LngLat, PathChoice, RouteDoc, Turn } from './types.ts';
+
+export const OFF_ROUTE_M = 25;
+
+export interface PlacedTurn extends Turn { at: number; deadEnd: boolean }
+export interface PlacedChoice extends PathChoice { at: number }
+export interface PlacedDeadEnd { fromAt: number; turnAt: number; toAt: number; street?: string }
+
+export interface Prepared {
+  doc: RouteDoc;
+  line: LngLat[];
+  cum: number[];
+  total: number;
+  turns: PlacedTurn[];
+  choices: PlacedChoice[];
+  deadEnds: PlacedDeadEnd[];
+}
+
+export function prepare(doc: RouteDoc): Prepared {
+  const line = doc.line;
+  const cum = cumulative(line);
+  const deadEnds = (doc.deadEnds ?? []).map((d) => ({ fromAt: cum[d.from], turnAt: cum[d.turn], toAt: cum[d.to], street: d.street }));
+  const turns: PlacedTurn[] = (doc.turns ?? [])
+    .filter((t) => t.type !== 'depart')
+    .map((t) => ({ ...t, at: cum[t.i], deadEnd: false }));
+  // Every dead end gets a turnaround prompt, replacing any generic U-turn there.
+  for (const d of deadEnds) {
+    const near = turns.find((t) => Math.abs(t.at - d.turnAt) < 15 && t.type === 'u-turn');
+    if (near) near.deadEnd = true;
+    else turns.push({ i: -1, at: d.turnAt, type: 'u-turn', street: d.street, deadEnd: true });
+  }
+  turns.sort((a, b) => a.at - b.at);
+  return {
+    doc, line, cum, total: cum[cum.length - 1], turns, deadEnds,
+    choices: (doc.pathChoices ?? []).map((p) => ({ ...p, at: cum[p.i] })),
+  };
+}
+
+export interface Fix { at: number; dist: number; point: LngLat; seg: number }
+
+/**
+ * Snap a position to the route. Prefers continuing forward from `lastAt`, so overlapping
+ * stretches (out-and-backs) don't make progress jump ahead or back.
+ */
+export function snap(prep: Prepared, p: LngLat, lastAt?: number): Fix {
+  const { line, cum } = prep;
+  let best: Fix | null = null, bestScore = Infinity;
+  const consider = (i: number, windowed: boolean) => {
+    const pr = projectOnSegment(p, line[i], line[i + 1]);
+    const at = cum[i] + (cum[i + 1] - cum[i]) * pr.t;
+    let score = pr.dist;
+    if (lastAt === undefined) score += at * 0.001;
+    else if (windowed) score += Math.max(0, at - lastAt) * 0.05 + Math.max(0, lastAt - at) * 0.1;
+    if (score < bestScore) { bestScore = score; best = { at, dist: pr.dist, point: pr.point, seg: i }; }
+  };
+  if (lastAt !== undefined) {
+    for (let i = 0; i < line.length - 1; i++) {
+      if (cum[i + 1] < lastAt - 100 || cum[i] > lastAt + 800) continue;
+      consider(i, true);
+    }
+    if (best && (best as Fix).dist <= OFF_ROUTE_M * 1.6) return best;
+    best = null; bestScore = Infinity;
+  }
+  for (let i = 0; i < line.length - 1; i++) consider(i, false);
+  return best!;
+}
+
+/** Direction of travel along the route at `at`, looking a little ahead. */
+export function routeBearing(prep: Prepared, at: number): number {
+  const a = pointAt(prep.line, prep.cum, Math.max(0, at - 5)).point;
+  const b = pointAt(prep.line, prep.cum, Math.min(prep.total, at + 25)).point;
+  return bearing(a, b);
+}
+
+export function nextTurn(prep: Prepared, at: number): PlacedTurn | undefined {
+  return prep.turns.find((t) => t.at > at - 8);
+}
+
+export function activeChoice(prep: Prepared, at: number): PlacedChoice | undefined {
+  return prep.choices.find((c) => at > c.at - 150 && at < c.at + 20);
+}
+
+export function activeDeadEnd(prep: Prepared, at: number): PlacedDeadEnd | undefined {
+  return prep.deadEnds.find((d) => at > d.fromAt - 150 && at < d.turnAt + 10);
+}
+
+/** Along-route metres flagged new, as [from, to] distance ranges. */
+export function newRanges(prep: Prepared): [number, number][] {
+  return (prep.doc.segments ?? []).filter((s) => s.new).map((s) => [prep.cum[s.from], prep.cum[s.to]]);
+}
