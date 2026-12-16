@@ -4,6 +4,7 @@ import { normalise, parseJson, toGpx } from '../src/route/parse.ts';
 import { activeDeadEnd, activeParallel, nextTurn, prepare, snap, wrongLane } from '../src/route/nav.ts';
 import { turnsFromOsrm } from '../src/route/osrm.ts';
 import type { LngLat, RouteDoc } from '../src/route/types.ts';
+import { the } from '../src/ui/words.ts';
 
 // A straight east-west street with an out-and-back spur north (a dead end) in the middle.
 const E = 0.0001; // ~8 m of longitude here
@@ -113,4 +114,11 @@ test('parallels: wrong lane only when nearer the avoided line', () => {
   assert.equal(wrongLane(prep, onRoute, snap(prep, onRoute, prep.cum[9])), undefined);
   const outside: LngLat = [172.6 + 19 * E, -43.5 + NORTH_12M];
   assert.equal(wrongLane(prep, outside, snap(prep, outside, prep.cum[18])), undefined);
+});
+
+test('articles only before lowercase names', () => {
+  assert.equal(the('Oxford Terrace'), 'Oxford Terrace');
+  assert.equal(the('cycle path'), 'the cycle path');
+  assert.equal(the('the path'), 'the path');
+  assert.equal(the('City Promenade Shared Path (cycle path)'), 'City Promenade Shared Path (cycle path)');
 });

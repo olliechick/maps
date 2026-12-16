@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
 import {
-  activeChoice, activeDeadEnd, activeParallel, newRanges, nextTurn, OFF_ROUTE_M, oppositeSide, prepare,
+  activeChoice, activeDeadEnd, activeParallel, newRanges, nextTurn, OFF_ROUTE_M, oppositeSide, PARALLEL_WARN_M, prepare,
   routeBearing, snap, wrongLane, type PlacedParallel, type PlacedTurn, type Prepared,
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
@@ -12,6 +12,7 @@ import { loadSettings, saveSettings } from '../settings.ts';
 import type { SavedRoute } from '../store.ts';
 import { arrowSvg, turnLabel } from './arrows.ts';
 import { h } from './dom.ts';
+import { cap, the } from './words.ts';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -49,28 +50,44 @@ function tuneBasemap(map: maplibregl.Map) {
   }
 }
 
+const lineFeature = (coords: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } });
+
+/** Draw the crossed-out lane and the emphasised route section for these parallels only. */
+function showParallels(map: maplibregl.Map, prep: Prepared, shown: PlacedParallel[]) {
+  (map.getSource('avoid') as GeoJSONSource | undefined)?.setData({
+    type: 'FeatureCollection', features: shown.filter((p) => p.avoidLine.length >= 2).map((p) => lineFeature(p.avoidLine)),
+  });
+  (map.getSource('parallel') as GeoJSONSource | undefined)?.setData({
+    type: 'FeatureCollection', features: shown.map((p) => lineFeature(prep.line.slice(p.i, p.j + 1))),
+  });
+}
+
+
 function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
   const hasSegments = !!prep.doc.segments?.length;
-  const lineFeature = (coords: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } });
   map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
   map.addSource('new', {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: newRanges(prep).map(([a, b]) => lineFeature(sliceByDistance(prep.line, prep.cum, a, b))) },
   });
   map.addSource('done', { type: 'geojson', data: lineFeature([]) });
-  map.addSource('avoid', {
-    type: 'geojson',
-    data: { type: 'FeatureCollection', features: prep.parallels.filter((p) => p.avoidLine.length >= 2).map((p) => lineFeature(p.avoidLine)) },
-  });
-  map.addSource('parallel', {
-    type: 'geojson',
-    data: { type: 'FeatureCollection', features: prep.parallels.map((p) => lineFeature(prep.line.slice(p.i, p.j + 1))) },
-  });
+  // Filled by showParallels() for the section being approached or ridden only: on an
+  // out-and-back, one leg's lane to avoid is the route's own line on the other leg.
+  map.addSource('avoid', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('parallel', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   if (!map.hasImage('maps-avoid-cross')) map.addImage('maps-avoid-cross', crossImage(), { pixelRatio: 2 });
   map.addSource('back', { type: 'geojson', data: lineFeature([]) });
   const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
   const w = (base: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, base * 0.35, 17, base, 20, base * 2.2] as unknown as number;
-  // The lane not to take: thick grey, crossed out with red ✕s. Drawn under the route.
+  map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(17) } });
+  // The route's own lane beside a parallel: drawn a little thicker, with a black edge.
+  map.addLayer({ id: 'parallel-casing', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(23) } });
+  map.addLayer({ id: 'parallel-edge', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.route, 'line-width': w(17) } });
+  map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': hasSegments ? COLOURS.ridden : COLOURS.route, 'line-width': w(11) } });
+  map.addLayer({ id: 'route-new', type: 'line', source: 'new', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(11) } });
+  map.addLayer({ id: 'route-done', type: 'line', source: 'done', layout: lineLayout, paint: { 'line-color': COLOURS.done, 'line-width': w(11) } });
+  // The lane not to take: thick grey, crossed out with red ✕s. Drawn over the route, since it can be
+  // the route's other leg.
   map.addLayer({ id: 'avoid-line', type: 'line', source: 'avoid', layout: lineLayout, paint: { 'line-color': COLOURS.avoid, 'line-width': w(13) } });
   map.addLayer({
     id: 'avoid-cross', type: 'symbol', source: 'avoid',
@@ -80,13 +97,6 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
       'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.7, 17, 1.5, 20, 2.4] as unknown as number,
     },
   });
-  map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(17) } });
-  // The route's own lane beside a parallel: drawn a little thicker, with a black edge.
-  map.addLayer({ id: 'parallel-casing', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(23) } });
-  map.addLayer({ id: 'parallel-edge', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.route, 'line-width': w(17) } });
-  map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': hasSegments ? COLOURS.ridden : COLOURS.route, 'line-width': w(11) } });
-  map.addLayer({ id: 'route-new', type: 'line', source: 'new', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(11) } });
-  map.addLayer({ id: 'route-done', type: 'line', source: 'done', layout: lineLayout, paint: { 'line-color': COLOURS.done, 'line-width': w(11) } });
   map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
 }
 
@@ -141,6 +151,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let offCount = 0;
   let wrong: PlacedParallel | undefined;
   let wrongCount = 0;
+  let shownParallels = '';
   let followPausedUntil = 0;
   let arrived = false;
   const spoken = new Set<string>();
@@ -194,7 +205,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       const viewBearing = settings.orientation === 'heading' ? heading : 0;
       arrow.style.transform = `rotate(${b - viewBearing}deg)`;
       dist.textContent = formatDistance(fix.dist);
-      street.textContent = wrong ? `Move ${oppositeSide(wrong.avoidSide)} to the ${wrong.use}` : `Route is ${compass(b)}`;
+      street.textContent = wrong ? `Move ${oppositeSide(wrong.avoidSide)} to ${the(wrong.use)}` : `Route is ${compass(b)}`;
     } else {
       arrow.style.transform = '';
       const t = nextTurn(prep, at);
@@ -202,7 +213,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
         const w = turnWords(t);
         arrow.innerHTML = arrowSvg(t.type);
         dist.textContent = formatDistance(Math.max(0, t.at - at));
-        street.textContent = w.main + (w.sub ? ` · ${w.sub}` : '');
+        street.textContent = cap(w.main) + (w.sub ? ` · ${w.sub}` : '');
         const d = t.at - at;
         if (d < 200 && d > 80) sayOnce(`far-${t.at}`, `In ${Math.round(d / 50) * 50} metres, ${w.speech}`);
         if (d <= 40) sayOnce(`near-${t.at}`, w.speech);
@@ -215,25 +226,25 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     if (!offRoute && !wrong) arrow.style.transform = '';
     remaining.textContent = at === undefined ? formatDistance(prep.total) : `${formatDistance(Math.max(0, prep.total - at))} left`;
 
-    // Banner: wrong lane > off route > stay on lane > path choice > dead end
+    // Banner: wrong lane > off route > path choice > stay on lane > dead end
     const lost = offRoute || !!wrong;
-    const parallel = at !== undefined && !lost ? activeParallel(prep, at) : undefined;
-    const choice = at !== undefined && !lost && !parallel ? activeChoice(prep, at) : undefined;
+    const choice = at !== undefined && !lost ? activeChoice(prep, at) : undefined;
+    const parallel = at !== undefined && !lost && !choice ? activeParallel(prep, at) : undefined;
     const dead = at !== undefined && !lost ? activeDeadEnd(prep, at) : undefined;
     if (wrong) {
       const side = oppositeSide(wrong.avoidSide);
-      showBanner('off', 'Wrong lane', `The ${wrong.use} is on your ${side}`);
-      sayOnce(`wrong-${wrong.i}-${Math.round((at ?? 0) / 100)}`, `Wrong lane. The ${wrong.use} is on your ${side}.`);
+      showBanner('off', 'Wrong lane', `${cap(the(wrong.use))} is on your ${side}`);
+      sayOnce(`wrong-${wrong.i}-${Math.round((at ?? 0) / 100)}`, `Wrong lane. ${cap(the(wrong.use))} is on your ${side}.`);
     } else if (offRoute) {
       showBanner('off', 'Off route', 'Follow the dashed line back');
       sayOnce(`off-${Math.round((at ?? 0) / 100)}`, 'Off route.');
-    } else if (parallel) {
-      showBanner('choice', `Stay on the ${parallel.use}`, `Not ${parallel.avoid} on your ${parallel.avoidSide}`);
-      sayOnce(`parallel-${parallel.i}`, `Stay on the ${parallel.use}, not ${parallel.avoid} on your ${parallel.avoidSide}.`);
     } else if (choice) {
-      showBanner('choice', `Take the ${choice.chosen}`, `Not the ${choice.other} on your ${choice.otherSide}`);
-      sayOnce(`choice-${choice.at}`, `Path choice. Take the ${choice.chosen}, not the ${choice.other} on your ${choice.otherSide}.`);
+      showBanner('choice', `Take ${the(choice.chosen)}`, `Not ${the(choice.other)} on your ${choice.otherSide}`);
+      sayOnce(`choice-${choice.at}`, `Path choice. Take ${the(choice.chosen)}, not ${the(choice.other)} on your ${choice.otherSide}.`);
       showInset(prep.line[choice.i]);
+    } else if (parallel) {
+      showBanner('choice', `Stay on ${the(parallel.use)}`, `Not ${the(parallel.avoid)} on your ${parallel.avoidSide}`);
+      sayOnce(`parallel-${parallel.i}`, `Stay on ${the(parallel.use)}, not ${the(parallel.avoid)} on your ${parallel.avoidSide}.`);
     } else if (dead) {
       showBanner('dead', 'Dead end ahead', `${dead.street ? `${dead.street}: ` : ''}ride to the end and come back`);
     } else {
@@ -246,6 +257,15 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     if (at !== undefined) {
       (map.getSource('done') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: sliceByDistance(prep.line, prep.cum, 0, at) } });
     }
+    // Cross out the other lane only near the section it belongs to.
+    // The section you're in, or else the next one within 300 m. Never two at once: on an
+    // out-and-back the return section crosses out the lane you're riding now.
+    const current = at === undefined ? undefined : prep.parallels.find((p) => at! > p.iAt - PARALLEL_WARN_M && at! < p.jAt + 20);
+    const upcoming = current || at === undefined ? undefined : prep.parallels.find((p) => p.iAt > at! && p.iAt - at! < 300);
+    const near = current ? [current] : upcoming ? [upcoming] : [];
+    const nearKey = near.map((p) => p.i).join(',');
+    if (nearKey !== shownParallels) { shownParallels = nearKey; showParallels(map, prep, near); }
+
     const offFix = lost && pos && at !== undefined ? snap(prep, pos, at) : undefined;
     const back = offFix && pos ? [pos, offFix.point] : [];
     (map.getSource('back') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: back } });
