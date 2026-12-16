@@ -59,6 +59,20 @@ export interface DeadEnd {
   street?: string;
 }
 
+/**
+ * Vertices `i`–`j` run right beside another road or path (`avoidLine`); the rider must stay on
+ * the route's one (`use`), not the one on their `avoidSide`.
+ */
+export interface Parallel {
+  i: number;
+  j: number;
+  use: string;
+  avoid: string;
+  avoidSide: 'left' | 'right';
+  avoidLine: LngLat[];
+  new_m?: number;
+}
+
 export interface RouteDoc {
   format: 'maps-route';
   version: 1;
@@ -72,4 +86,5 @@ export interface RouteDoc {
   turns?: Turn[];
   pathChoices?: PathChoice[];
   deadEnds?: DeadEnd[];
+  parallels?: Parallel[];
 }

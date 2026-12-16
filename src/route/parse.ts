@@ -1,5 +1,5 @@
 import { cumulative } from './geo.ts';
-import { TURN_TYPES, type LngLat, type RouteDoc, type Segment } from './types.ts';
+import { TURN_TYPES, type LngLat, type Parallel, type RouteDoc, type Segment } from './types.ts';
 
 export class NotARouteError extends Error {}
 
@@ -112,8 +112,24 @@ export function normalise(r: RouteDoc): RouteDoc {
     deadEnds: Array.isArray(r.deadEnds)
       ? r.deadEnds.map((d) => ({ ...d, from: clampIdx(d.from, n), turn: clampIdx(d.turn, n), to: clampIdx(d.to, n) }))
       : undefined,
+    parallels: Array.isArray(r.parallels) ? r.parallels.map((p) => normaliseParallel(p, n)).filter((p) => p !== null) : undefined,
   };
   return out;
+}
+
+function normaliseParallel(p: Parallel, n: number): Parallel | null {
+  if (!p || typeof p !== 'object') return null;
+  const i = clampIdx(p.i, n), j = clampIdx(p.j, n);
+  if (j <= i) return null;
+  const avoidLine = Array.isArray(p.avoidLine) ? cleanLine(p.avoidLine) : [];
+  return {
+    i, j,
+    use: String(p.use || 'route path'),
+    avoid: String(p.avoid || 'the other path'),
+    avoidSide: p.avoidSide === 'right' ? 'right' : 'left',
+    avoidLine: avoidLine.length >= 2 ? avoidLine : [],
+    ...(Number.isFinite(p.new_m) ? { new_m: p.new_m } : {}),
+  };
 }
 
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);

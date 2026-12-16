@@ -14,7 +14,8 @@ A route is one JSON file. Any tool can write one; the app also reads plain GPX a
   "segments": [{ "from": 0, "to": 41, "new": false }, { "from": 41, "to": 88, "new": true, "name": "Example St" }],
   "turns": [{ "i": 41, "type": "left", "street": "Example St", "instruction": "Turn left onto Example St" }],
   "pathChoices": [{ "i": 120, "chosen": "fine gravel by the river", "chosenSurface": "fine_gravel", "other": "sealed path", "otherSurface": "asphalt", "otherSide": "left" }],
-  "deadEnds": [{ "from": 200, "turn": 214, "to": 228, "street": "Example Pl" }]
+  "deadEnds": [{ "from": 200, "turn": 214, "to": 228, "street": "Example Pl" }],
+  "parallels": [{ "i": 300, "j": 340, "use": "river path", "avoid": "Example Rd", "avoidSide": "right", "avoidLine": [[172.63, -43.52], [172.631, -43.521]], "new_m": 420 }]
 }
 ```
 
@@ -31,6 +32,7 @@ Everything points into `line` by **vertex index**, not by distance, so tools don
 | `turns` | no | Manoeuvres at vertex `i`. `type` is one of `depart`, `straight`, `slight-left`, `left`, `sharp-left`, `slight-right`, `right`, `sharp-right`, `keep-left`, `keep-right`, `u-turn`, `roundabout`, `arrive`. `street` is the street you turn onto; `exit` is the roundabout exit (1-based); `instruction` overrides the generated text. Without turns the app shows "Follow the line". |
 | `pathChoices` | no | Where two paths run side by side. `chosen` and `other` are short descriptions; `otherSide` (`left`/`right`) is where the path *not* to take is, relative to the direction of travel. `*Surface` uses OSM `surface` values. |
 | `deadEnds` | no | Out-and-backs on no-exit streets: enter at `from`, turn around at `turn`, leave at `to`. The app says "Dead end: ride to the end and come back" instead of a generic U-turn. |
+| `parallels` | no | Where vertices `i`–`j` run right beside another road or path and the rider must keep to the route's one. `use` names the route's lane, `avoid` the other; `avoidSide` (`left`/`right`) is where the other one is; `avoidLine` is its geometry, drawn crossed out on the map and used to spot a rider in the wrong lane. `new_m` is the new metres in the section. |
 
 Unknown fields are ignored. Indices outside `line` are clamped.
 

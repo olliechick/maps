@@ -8,7 +8,7 @@ Live at https://maps.olliechick.co.nz (once deployed).
 
 - Load routes from a file (GPX, GeoJSON, or the [route format](docs/route-format.md)), drag and drop, a `?route=<https url>` link (fetched in the browser, CORS needed), or the Android share sheet.
 - Saved routes: rename, delete, export GPX for OsmAnd (path-choice waypoints only), export the route file, back up and restore everything.
-- Ride screen: follows GPS, keeps the screen awake, heading-up or north-up, a large next-turn panel, path-choice banner with a zoomed inset, "Dead end: ride to the end and come back", an off-route warning past 25 m with a dashed line back, and optional spoken prompts.
+- Ride screen: follows GPS, keeps the screen awake, heading-up or north-up, a large next-turn panel, path-choice banner with a zoomed inset, "Stay on the …" banners beside parallel roads (the other lane is crossed out on the map, with "Wrong lane" if you drift onto it), "Dead end: ride to the end and come back", an off-route warning past 25 m with a dashed line back, and optional spoken prompts.
 - A plain GPX has no turns yet, so it rides in "Follow the line" mode. Map-matching comes in milestone 4.
 
 ## Develop

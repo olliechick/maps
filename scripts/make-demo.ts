@@ -22,6 +22,19 @@ const segments: Segment[] = cuts.slice(1).map((to, k) => ({ from: cuts[k], to, n
 const longest = segments.reduce((a, b) => (cum[b.to] - cum[b.from] > cum[a.to] - cum[a.from] ? b : a));
 const mid = Math.round((longest.from + longest.to) / 2);
 
+// Sample parallel: a pretend road 10 m to the left of a 200–600 m stretch.
+const stretch = segments.find((seg) => seg !== longest && cum[seg.to] - cum[seg.from] > 200 && cum[seg.to] - cum[seg.from] < 600)!;
+const M_PER_DEG = 111_320;
+const offsetLeft = (k: number, metres: number): LngLat => {
+  const a = line[Math.max(0, k - 1)], b = line[Math.min(line.length - 1, k + 1)];
+  const kx = Math.cos((line[k][1] * Math.PI) / 180);
+  const dx = (b[0] - a[0]) * kx, dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy) || 1;
+  // Left of the direction of travel is (-dy, dx).
+  return [line[k][0] + ((-dy / len) * metres) / M_PER_DEG / kx, line[k][1] + ((dx / len) * metres) / M_PER_DEG];
+};
+const avoidLine = line.slice(stretch.from, stretch.to + 1).map((_, n) => offsetLeft(stretch.from + n, 10));
+
 const doc: RouteDoc = {
   format: 'maps-route',
   version: 1,
@@ -31,7 +44,8 @@ const doc: RouteDoc = {
   line,
   segments,
   turns,
+  parallels: [{ i: stretch.from, j: stretch.to, use: 'cycleway', avoid: 'the road', avoidSide: 'left', avoidLine }],
   pathChoices: [{ i: mid, chosen: 'gravel path by the trees', chosenSurface: 'fine_gravel', other: 'sealed path', otherSurface: 'asphalt', otherSide: 'right', note: 'Sample callout' }],
 };
 writeFileSync('public/demo/hagley-loop.json', JSON.stringify(doc));
-console.log(`demo: ${line.length} points, ${turns.length} turns, ${Math.round(cum[cum.length - 1])} m`);
+console.log(`demo: ${line.length} points, ${turns.length} turns, ${Math.round(cum[cum.length - 1])} m, parallel ${stretch.from}-${stretch.to}`);

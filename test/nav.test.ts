@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalise, parseJson, toGpx } from '../src/route/parse.ts';
-import { nextTurn, prepare, snap, activeDeadEnd } from '../src/route/nav.ts';
+import { activeDeadEnd, activeParallel, nextTurn, prepare, snap, wrongLane } from '../src/route/nav.ts';
 import { turnsFromOsrm } from '../src/route/osrm.ts';
 import type { LngLat, RouteDoc } from '../src/route/types.ts';
 
@@ -76,4 +76,41 @@ test('OSRM steps to turns', () => {
     { distance: 0, maneuver: { type: 'arrive', location: [0.001, 0.002] } },
   ] }], l);
   assert.deepEqual(turns.map((t) => [t.i, t.type, t.street]), [[1, 'right', 'A St'], [2, 'left', 'C St'], [3, 'arrive', undefined]]);
+});
+
+// A straight street with a parallel road 12 m north of vertices 5–15.
+const straight: LngLat[] = Array.from({ length: 21 }, (_, k) => [172.6 + k * E, -43.5] as LngLat);
+const NORTH_12M = 12 / 111_320;
+const avoidLine: LngLat[] = [[172.6 + 5 * E, -43.5 + NORTH_12M], [172.6 + 15 * E, -43.5 + NORTH_12M]];
+const parDoc = normalise({
+  format: 'maps-route', version: 1, name: 'P', line: straight,
+  parallels: [
+    { i: 5, j: 15, use: 'river path', avoid: 'Example Rd', avoidSide: 'left', avoidLine, new_m: 80 },
+    { i: 9, j: 3, use: 'bad', avoid: 'bad', avoidSide: 'left', avoidLine: [] },
+  ],
+});
+
+test('parallels: invalid sections dropped, missing field ignored', () => {
+  assert.equal(parDoc.parallels?.length, 1);
+  assert.equal(doc.parallels, undefined);
+  assert.equal(prepare(doc).parallels.length, 0);
+});
+
+test('parallels: banner range is 80 m before i until j', () => {
+  const prep = prepare(parDoc);
+  const p = prep.parallels[0];
+  assert.equal(activeParallel(prep, p.iAt - 90), undefined);
+  assert.ok(activeParallel(prep, p.iAt - 70));
+  assert.ok(activeParallel(prep, p.jAt - 1));
+  assert.equal(activeParallel(prep, p.jAt + 1), undefined);
+});
+
+test('parallels: wrong lane only when nearer the avoided line', () => {
+  const prep = prepare(parDoc);
+  const onAvoid: LngLat = [172.6 + 10 * E, -43.5 + NORTH_12M];
+  assert.ok(wrongLane(prep, onAvoid, snap(prep, onAvoid, prep.cum[9])));
+  const onRoute: LngLat = [172.6 + 10 * E, -43.5 + NORTH_12M * 0.3];
+  assert.equal(wrongLane(prep, onRoute, snap(prep, onRoute, prep.cum[9])), undefined);
+  const outside: LngLat = [172.6 + 19 * E, -43.5 + NORTH_12M];
+  assert.equal(wrongLane(prep, outside, snap(prep, outside, prep.cum[18])), undefined);
 });

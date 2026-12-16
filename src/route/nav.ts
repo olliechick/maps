@@ -1,12 +1,17 @@
 // Route progress: where the rider is along the line, what's next, and whether they're off route.
 import { bearing, cumulative, pointAt, projectOnSegment } from './geo.ts';
-import type { LngLat, PathChoice, RouteDoc, Turn } from './types.ts';
+import type { LngLat, Parallel, PathChoice, RouteDoc, Turn } from './types.ts';
 
 export const OFF_ROUTE_M = 25;
+/** Within this distance of a parallel's avoidLine (and closer to it than to the route) counts as the wrong lane. */
+export const WRONG_LANE_M = 20;
+/** The "stay on" banner shows from this far before a parallel section. */
+export const PARALLEL_WARN_M = 80;
 
 export interface PlacedTurn extends Turn { at: number; deadEnd: boolean }
 export interface PlacedChoice extends PathChoice { at: number }
 export interface PlacedDeadEnd { fromAt: number; turnAt: number; toAt: number; street?: string }
+export interface PlacedParallel extends Parallel { iAt: number; jAt: number }
 
 export interface Prepared {
   doc: RouteDoc;
@@ -16,6 +21,7 @@ export interface Prepared {
   turns: PlacedTurn[];
   choices: PlacedChoice[];
   deadEnds: PlacedDeadEnd[];
+  parallels: PlacedParallel[];
 }
 
 export function prepare(doc: RouteDoc): Prepared {
@@ -35,6 +41,7 @@ export function prepare(doc: RouteDoc): Prepared {
   return {
     doc, line, cum, total: cum[cum.length - 1], turns, deadEnds,
     choices: (doc.pathChoices ?? []).map((p) => ({ ...p, at: cum[p.i] })),
+    parallels: (doc.parallels ?? []).map((p) => ({ ...p, iAt: cum[p.i], jAt: cum[p.j] })),
   };
 }
 
@@ -89,4 +96,29 @@ export function activeDeadEnd(prep: Prepared, at: number): PlacedDeadEnd | undef
 /** Along-route metres flagged new, as [from, to] distance ranges. */
 export function newRanges(prep: Prepared): [number, number][] {
   return (prep.doc.segments ?? []).filter((s) => s.new).map((s) => [prep.cum[s.from], prep.cum[s.to]]);
+}
+
+/** The parallel section being approached (from 80 m before `i`) or ridden (until `j`). */
+export function activeParallel(prep: Prepared, at: number): PlacedParallel | undefined {
+  return prep.parallels.find((p) => at > p.iAt - PARALLEL_WARN_M && at < p.jAt);
+}
+
+function distanceToLine(p: LngLat, line: LngLat[]): number {
+  let best = Infinity;
+  for (let k = 0; k < line.length - 1; k++) best = Math.min(best, projectOnSegment(p, line[k], line[k + 1]).dist);
+  return best;
+}
+
+export const oppositeSide = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');
+
+/**
+ * The parallel whose wrong lane the rider is in: inside the section, within 20 m of its
+ * avoidLine, and nearer that line than the route.
+ */
+export function wrongLane(prep: Prepared, p: LngLat, fix: Fix): PlacedParallel | undefined {
+  return prep.parallels.find((par) => {
+    if (par.avoidLine.length < 2 || fix.at < par.iAt - 20 || fix.at > par.jAt + 20) return false;
+    const d = distanceToLine(p, par.avoidLine);
+    return d <= WRONG_LANE_M && d < fix.dist;
+  });
 }
