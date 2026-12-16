@@ -43,8 +43,8 @@ a { color: var(--blue); font-weight: 700; }
 .routes .meta { font-weight: 700; }
 .more summary { list-style: none; border: 3px solid var(--ink); border-radius: 10px; height: 100%; min-width: 52px; display: grid; place-items: center; font-size: 1.6rem; font-weight: 900; cursor: pointer; }
 .more summary::-webkit-details-marker { display: none; }
-.more .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; background: var(--paper); border: 3px solid var(--ink); border-radius: 10px; display: grid; min-width: 240px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
-.more .menu button { border: 0; border-radius: 0; text-align: left; border-bottom: 2px solid var(--ink); }
+.more .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; background: var(--paper); border: 3px solid var(--ink); border-radius: 10px; display: grid; min-width: 240px; overflow: hidden; }
+.more .menu button { border: 0; border-radius: 0; text-align: left; border-bottom: 3px solid var(--ink); width: 100%; }
 .more .menu button:last-child { border-bottom: 0; }
 .danger { color: var(--red); }
 .link { border: 0; padding: 0; color: var(--blue); text-decoration: underline; }
