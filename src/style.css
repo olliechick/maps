@@ -33,7 +33,7 @@ a { color: var(--blue); font-weight: 700; }
 .list .tag { font-weight: 800; font-size: 1.1rem; margin: 4px 0 16px; }
 .list h2 { font-size: 1.3rem; font-weight: 900; margin: 28px 0 10px; }
 .list section.load .big { width: 100%; font-size: 1.3rem; padding: 18px; background: var(--ink); color: var(--paper); }
-.list .hint { font-weight: 600; margin: 10px 0; }
+.list section.load .row { margin-top: 10px; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; min-width: 0; border: 3px solid var(--ink); border-radius: 10px; padding: 10px; font-weight: 600; }
 .routes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

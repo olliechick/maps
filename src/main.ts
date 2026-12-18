@@ -22,7 +22,7 @@ async function showList() {
     if (fileInput.files?.length) { report(await importFiles(fileInput.files)); showList(); }
   });
 
-  const linkInput = h('input', { type: 'url', placeholder: 'https://… link to a GPX or route file', 'aria-label': 'Route link' });
+  const linkInput = h('input', { type: 'url', placeholder: 'Paste a route link', 'aria-label': 'Route link' });
   const loadLink = async () => {
     if (!linkInput.value.trim()) return;
     try { report(await importFromUrl(linkInput.value.trim())); showList(); } catch (e) { toast((e as Error).message); }
@@ -54,7 +54,6 @@ async function showList() {
       h('section', { class: 'load' },
         h('button', { class: 'big', onclick: () => fileInput.click() }, 'Open a route file'),
         fileInput,
-        h('p', { class: 'hint' }, 'GPX from OsmAnd, Komoot, Strava or Ride with GPS, GeoJSON, or a route file. You can also drop files here, or share them to Maps on Android.'),
         h('div', { class: 'row' }, linkInput, h('button', { onclick: loadLink }, 'Load'))),
       h('section', {},
         h('h2', {}, 'Routes'),
@@ -64,14 +63,14 @@ async function showList() {
       h('section', { class: 'settings' },
         h('h2', {}, 'Settings'),
         h('label', {}, 'Map ', orient),
-        h('label', {}, voice, ' Speak turns (for riding without a mount)')),
+        h('label', {}, voice, ' Speak turns')),
       h('section', { class: 'backup' },
         h('h2', {}, 'Backup'),
         h('div', { class: 'row' },
           h('button', { onclick: async () => download(`maps-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportBackup()), 'application/json') }, 'Export all'),
           h('button', { onclick: () => backupInput.click() }, 'Import all'), backupInput)),
       h('footer', {},
-        h('p', {}, 'Routes are read and stored in this browser only. Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'))),
+        h('p', {}, 'Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'))),
   );
 }
 
@@ -81,7 +80,7 @@ function routeItem(r: SavedRoute) {
     h('summary', { 'aria-label': `More actions for ${r.name}` }, '⋯'),
     h('div', { class: 'menu' },
       h('button', { onclick: async () => { const n = prompt('Rename route', r.name); if (n?.trim()) { await renameRoute(r.id, n.trim()); showList(); } } }, 'Rename'),
-      h('button', { onclick: () => download(`${safeName(r.name)}.gpx`, toGpx(r.doc), 'application/gpx+xml') }, 'Export GPX (for OsmAnd)'),
+      h('button', { onclick: () => download(`${safeName(r.name)}.gpx`, toGpx(r.doc), 'application/gpx+xml') }, 'Export GPX'),
       h('button', { onclick: () => download(`${safeName(r.name)}.json`, JSON.stringify(r.doc), 'application/json') }, 'Export route file'),
       h('button', { onclick: () => ride(r.id, true) }, 'Simulate ride'),
       h('button', { class: 'danger', onclick: async () => { if (confirm(`Delete "${r.name}"?`)) { await deleteRoute(r.id); showList(); } } }, 'Delete')));
@@ -89,7 +88,7 @@ function routeItem(r: SavedRoute) {
     h('button', { class: 'route', onclick: () => ride(r.id) },
       h('span', { class: 'name' }, r.name),
       h('span', { class: 'meta' }, meta),
-      !r.doc.turns?.length && h('span', { class: 'meta' }, 'No turn data: follow-the-line mode')),
+      !r.doc.turns?.length && h('span', { class: 'meta' }, 'No turns: follow the line')),
     more);
 }
 
