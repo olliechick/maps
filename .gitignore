@@ -10,3 +10,4 @@ routes/
 private/
 out/
 *.wandrer.geojson
+Claude outputs/
