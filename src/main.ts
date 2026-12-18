@@ -48,9 +48,7 @@ async function showList() {
 
   app.replaceChildren(
     h('main', { class: 'list' },
-      h('header', {},
-        h('h1', {}, 'Maps'),
-        h('p', { class: 'tag' }, 'Your routes never leave your phone.')),
+      h('header', {}, h('h1', {}, 'Maps')),
       h('section', { class: 'load' },
         h('button', { class: 'big', onclick: () => fileInput.click() }, 'Open a route file'),
         fileInput,
@@ -70,7 +68,7 @@ async function showList() {
           h('button', { onclick: async () => download(`maps-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportBackup()), 'application/json') }, 'Export all'),
           h('button', { onclick: () => backupInput.click() }, 'Import all'), backupInput)),
       h('footer', {},
-        h('p', {}, 'Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'))),
+        h('p', {}, 'Routes are read and stored in this browser only. Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'))),
   );
 }
 

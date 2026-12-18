@@ -29,8 +29,7 @@ a { color: var(--blue); font-weight: 700; }
 
 /* Route list */
 .list { max-width: 640px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px 40px; }
-.list header h1 { font-size: 2.4rem; font-weight: 900; margin: 0; }
-.list .tag { font-weight: 800; font-size: 1.1rem; margin: 4px 0 16px; }
+.list header h1 { font-size: 2.4rem; font-weight: 900; margin: 0 0 16px; }
 .list h2 { font-size: 1.3rem; font-weight: 900; margin: 28px 0 10px; }
 .list section.load .big { width: 100%; font-size: 1.3rem; padding: 18px; background: var(--ink); color: var(--paper); }
 .list section.load .row { margin-top: 10px; }
