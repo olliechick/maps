@@ -5,6 +5,7 @@ import { activeDeadEnd, activeParallel, nextTurn, prepare, snap, wrongLane } fro
 import { turnsFromOsrm } from '../src/route/osrm.ts';
 import type { LngLat, RouteDoc } from '../src/route/types.ts';
 import { the } from '../src/ui/words.ts';
+import { CHRISTCHURCH, bboxTiles, corridorTiles, lineInBox, savedTileKey, tileX, tileY } from '../src/offline/tiles.ts';
 
 // A straight east-west street with an out-and-back spur north (a dead end) in the middle.
 const E = 0.0001; // ~8 m of longitude here
@@ -121,4 +122,16 @@ test('articles only before lowercase names', () => {
   assert.equal(the('cycle path'), 'the cycle path');
   assert.equal(the('the path'), 'the path');
   assert.equal(the('City Promenade Shared Path (cycle path)'), 'City Promenade Shared Path (cycle path)');
+});
+
+test('tile maths', () => {
+  // Cathedral Square at zoom 14, checked against the standard slippy-map formula.
+  assert.equal(tileX(172.6362, 14), 16048);
+  assert.equal(tileY(-43.531, 14), 10396);
+  const region = bboxTiles(CHRISTCHURCH.bbox);
+  assert.ok(region.size > 100 && region.size < 300, `region ${region.size}`);
+  const corridor = corridorTiles(line);
+  assert.ok(corridor.size > 5 && corridor.size < 30, `corridor ${corridor.size}`);
+  assert.ok(lineInBox(line, CHRISTCHURCH.bbox));
+  assert.equal(savedTileKey('14/1/2'), 'https://tiles.openfreemap.org/saved/14/1/2.pbf');
 });

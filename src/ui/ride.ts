@@ -2,6 +2,8 @@ import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { STYLE_URL } from '../map-config.ts';
+import { routeMapAvailable } from '../offline/save.ts';
 import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
 import {
   activeChoice, activeDeadEnd, activeParallel, newRanges, nextTurn, OFF_ROUTE_M, oppositeSide, PARALLEL_WARN_M, prepare,
@@ -30,8 +32,6 @@ function crossImage(): ImageData {
   return ctx.getImageData(0, 0, size, size);
 }
 
-// OpenFreeMap: free vector tiles with no key. Positron is pale, so the route stands out.
-const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 
 /** Darken roads and labels so they survive direct sun. */
 function tuneBasemap(map: maplibregl.Map) {
@@ -113,7 +113,17 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   const banner = h('div', { class: 'banner', hidden: true });
   const mapEl = h('div', { class: 'ride-map' });
   const inset = h('div', { class: 'inset', hidden: true });
-  const status = h('div', { class: 'gps-status' }, opts.simulate ? 'Simulating' : 'Waiting for GPS…');
+  const status = h('div', { class: 'gps-status' });
+  // GPS state plus, with no signal, whether this route's map is saved.
+  let gpsText = opts.simulate ? 'Simulating' : 'Waiting for GPS…';
+  const updateStatus = () => {
+    const offline = navigator.onLine ? '' : routeMapAvailable(saved) ? 'Offline' : 'Offline: map not saved';
+    status.textContent = [gpsText, offline].filter(Boolean).join(' · ');
+    status.hidden = !status.textContent;
+  };
+  window.addEventListener('online', updateStatus);
+  window.addEventListener('offline', updateStatus);
+  updateStatus();
   const remaining = h('div', { class: 'remaining' });
   const recenter = h('button', { class: 'recenter', hidden: true }, 'Recentre');
   const orientBtn = h('button', { 'aria-label': 'Map orientation' });
@@ -327,8 +337,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       if (!arrived) say('You have arrived.');
       arrived = true;
     }
-    status.textContent = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
-    status.hidden = !status.textContent;
+    gpsText = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
+    updateStatus();
     render();
   }
 
@@ -348,13 +358,14 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     watchId = navigator.geolocation.watchPosition(
       (p) => onPosition([p.coords.longitude, p.coords.latitude], p.coords.accuracy, p.coords.heading, p.coords.speed),
       (err) => {
-        status.hidden = false;
-        status.textContent = err.code === err.PERMISSION_DENIED ? 'Location blocked. Allow location for this site.' : 'No GPS signal yet…';
+        gpsText = err.code === err.PERMISSION_DENIED ? 'Location blocked. Allow location for this site.' : 'No GPS signal yet…';
+        updateStatus();
       },
       { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 },
     );
   } else {
-    status.textContent = 'This browser has no GPS access.';
+    gpsText = 'This browser has no GPS access.';
+    updateStatus();
   }
 
   // Keep the screen on
@@ -367,6 +378,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   requestWake();
 
   exitBtn.addEventListener('click', () => {
+    window.removeEventListener('online', updateStatus);
+    window.removeEventListener('offline', updateStatus);
     if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
     clearInterval(simTimer);
     document.removeEventListener('visibilitychange', onVisible);

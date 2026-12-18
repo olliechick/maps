@@ -1,5 +1,8 @@
 import './style.css';
 import { importFiles, importFromUrl, importShareInbox, importText, type ImportResult } from './importer.ts';
+import {
+  offlineSupported, pruneSavedTiles, regionStatus, removeRegionMap, routeMapAvailable, saveRegionMap, saveRouteMap, storageUsed,
+} from './offline/save.ts';
 import { formatDistance } from './route/geo.ts';
 import { toGpx } from './route/parse.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -10,6 +13,48 @@ const app = document.getElementById('app')!;
 
 function report(r: ImportResult) {
   if (r.messages.length) toast(r.messages.join(' '));
+  saveMaps(r.routes);
+}
+
+// Offline maps: each new route's map is saved in the background, one route at a time.
+const saving = new Map<string, string>(); // route id → progress text
+let saveChain = Promise.resolve();
+let regionProgress: string | undefined;
+
+function setStatus(selector: string, text: string) {
+  const el = document.querySelector(selector);
+  if (el) el.textContent = text;
+}
+
+function saveMaps(routes: SavedRoute[], force = false) {
+  if (!offlineSupported()) return;
+  if (!navigator.onLine) {
+    if (force) toast("You're offline. The map will save next time you open Maps online.");
+    return;
+  }
+  for (const r of routes) {
+    if ((r.offline && !force) || saving.has(r.id)) continue;
+    saving.set(r.id, 'Saving map…');
+    saveChain = saveChain.then(async () => {
+      const current = await getRoute(r.id);
+      if (!current) return;
+      try {
+        await saveRouteMap(current, (done, total) => {
+          saving.set(r.id, `Saving map ${done}/${total}`);
+          setStatus(`[data-offline="${r.id}"]`, saving.get(r.id)!);
+        });
+      } catch {
+        if (force) toast(`Couldn't save the map for "${current.name}". Check your connection.`);
+      } finally {
+        saving.delete(r.id);
+        if (document.querySelector('.list')) showList();
+      }
+    });
+  }
+}
+
+function offlineStatus(r: SavedRoute): string {
+  return saving.get(r.id) ?? (r.offline ? 'Map saved offline' : routeMapAvailable(r) ? 'Map saved (Christchurch)' : 'Map not saved offline');
 }
 
 async function showList() {
@@ -41,6 +86,26 @@ async function showList() {
   const voice = h('input', { type: 'checkbox', checked: settings.voice });
   voice.addEventListener('change', () => saveSettings({ ...loadSettings(), voice: voice.checked }));
 
+  const region = regionStatus();
+  const saveRegion = async () => {
+    regionProgress = 'Saving…';
+    showList();
+    try {
+      await saveRegionMap((done, total) => { regionProgress = `Saving ${done}/${total}`; setStatus('.region-status', regionProgress); });
+    } catch {
+      toast("Couldn't save the Christchurch map. Check your connection.");
+    }
+    regionProgress = undefined;
+    if (document.querySelector('.list')) showList();
+  };
+  const removeRegion = async () => {
+    if (!confirm('Remove the saved Christchurch map? Routes with their own saved map keep it.')) return;
+    await removeRegionMap();
+    showList();
+  };
+  const usage = h('p', { class: 'usage' });
+  storageUsed().then((bytes) => { if (bytes) usage.textContent = `Using ${(bytes / 1e6).toFixed(1)} MB on this device.`; });
+
   const backupInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
   backupInput.addEventListener('change', async () => {
     if (backupInput.files?.length) { report(await importFiles(backupInput.files)); showList(); }
@@ -62,6 +127,15 @@ async function showList() {
         h('h2', {}, 'Settings'),
         h('label', {}, 'Map ', orient),
         h('label', {}, voice, ' Speak turns')),
+      offlineSupported() && h('section', { class: 'offline' },
+        h('h2', {}, 'Offline'),
+        h('p', {}, 'Each route\'s map is saved when you add it.'),
+        h('div', { class: 'row' },
+          h('span', { class: 'region-status' }, regionProgress ?? (region ? 'Christchurch map saved' : 'Christchurch map not saved')),
+          !regionProgress && (region
+            ? h('button', { onclick: removeRegion }, 'Remove')
+            : h('button', { onclick: saveRegion }, 'Save'))),
+        usage),
       h('section', { class: 'backup' },
         h('h2', {}, 'Backup'),
         h('div', { class: 'row' },
@@ -81,12 +155,14 @@ function routeItem(r: SavedRoute) {
       h('button', { onclick: () => download(`${safeName(r.name)}.gpx`, toGpx(r.doc), 'application/gpx+xml') }, 'Export GPX'),
       h('button', { onclick: () => download(`${safeName(r.name)}.json`, JSON.stringify(r.doc), 'application/json') }, 'Export route file'),
       h('button', { onclick: () => ride(r.id, true) }, 'Simulate ride'),
-      h('button', { class: 'danger', onclick: async () => { if (confirm(`Delete "${r.name}"?`)) { await deleteRoute(r.id); showList(); } } }, 'Delete')));
+      offlineSupported() && !r.offline && !saving.has(r.id) && h('button', { onclick: () => { saveMaps([r], true); showList(); } }, 'Save map offline'),
+      h('button', { class: 'danger', onclick: async () => { if (confirm(`Delete "${r.name}"?`)) { await deleteRoute(r.id); await pruneSavedTiles(); showList(); } } }, 'Delete')));
   return h('li', {},
     h('button', { class: 'route', onclick: () => ride(r.id) },
       h('span', { class: 'name' }, r.name),
       h('span', { class: 'meta' }, meta),
-      !r.doc.turns?.length && h('span', { class: 'meta' }, 'No turns: follow the line')),
+      !r.doc.turns?.length && h('span', { class: 'meta' }, 'No turns: follow the line'),
+      offlineSupported() && h('span', { class: 'meta offline-status', 'data-offline': r.id }, offlineStatus(r))),
     more);
 }
 
@@ -131,6 +207,7 @@ async function boot() {
     toast((e as Error).message);
   }
   showList();
+  if (navigator.onLine) listRoutes().then((routes) => saveMaps(routes));
 }
 
 boot();

@@ -9,8 +9,10 @@ export async function importText(text: string, filename: string): Promise<Import
     try {
       const o = JSON.parse(trimmed) as Partial<Backup>;
       if (o.format === 'maps-backup' && Array.isArray(o.routes)) {
-        for (const r of o.routes) await putRoute(r);
-        return { routes: o.routes, messages: [`Restored ${o.routes.length} route${o.routes.length === 1 ? '' : 's'} from backup.`] };
+        // A backup from another device doesn't bring that device's saved maps with it.
+        const routes = o.routes.map((r) => ({ ...r, offline: undefined }));
+        for (const r of routes) await putRoute(r);
+        return { routes, messages: [`Restored ${routes.length} route${routes.length === 1 ? '' : 's'} from backup.`] };
       }
     } catch { /* fall through to the parser's error */ }
   }

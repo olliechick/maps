@@ -8,6 +8,8 @@ export interface SavedRoute {
   distance_m: number;
   new_m?: number;
   doc: RouteDoc;
+  /** Set once this route's map is saved for offline use. */
+  offline?: { savedAt: string; tiles: number };
 }
 
 const DB = 'maps';
