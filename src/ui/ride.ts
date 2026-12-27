@@ -104,6 +104,7 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
 const SIM_SPEEDS = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
 const SIM_DEFAULT = SIM_SPEEDS.indexOf(30);
 const SIM_TICK_MS = 500;
+const SEEK_THUMB_PX = 28; // same as --thumb in style.css
 
 export interface RideOptions { simulate?: boolean; onExit: () => void }
 
@@ -139,7 +140,11 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   const faster = h('button', { 'aria-label': 'Faster' }, '+');
   const simSpeed = h('div', { class: 'sim-speed', role: 'status' });
   const simControls = h('div', { class: 'sim-controls', hidden: !opts.simulate }, slower, simSpeed, faster);
-  const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, simControls, recenter), bar);
+  // Progress bar for simulated rides. The wrapper handles touches, because iOS ignores taps on a
+  // range input's track; the input itself is for the keyboard and screen readers.
+  const seekInput = h('input', { type: 'range', min: '0', max: String(Math.ceil(prep.total / 10) * 10), step: '10', value: '0', 'aria-label': 'Position along route' });
+  const seek = h('div', { class: 'seek', hidden: !opts.simulate }, seekInput);
+  const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, simControls, recenter), seek, bar);
   app.replaceChildren(root);
 
   const map = new maplibregl.Map({
@@ -173,6 +178,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let shownParallels = '';
   let followPausedUntil = 0;
   let arrived = false;
+  let scrubbing = false; // dragging the progress bar: hold the ride and stay quiet
+  let cameraMs = 900;
   const spoken = new Set<string>();
 
   map.on('dragstart', () => { followPausedUntil = Date.now() + 15000; recenter.hidden = false; });
@@ -197,7 +204,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     u.rate = 1.05;
     speechSynthesis.speak(u);
   }
-  const sayOnce = (key: string, text: string) => { if (!spoken.has(key)) { spoken.add(key); say(text); } };
+  const sayOnce = (key: string, text: string) => { if (!scrubbing && !spoken.has(key)) { spoken.add(key); say(text); } };
 
   function turnWords(t: PlacedTurn): { main: string; sub: string; speech: string } {
     if (t.deadEnd) return { main: 'Dead end', sub: 'Ride to the end and come back', speech: `Dead end${t.street ? ` on ${t.street}` : ''}. Ride to the end and come back.` };
@@ -299,7 +306,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
           bearing: settings.orientation === 'heading' ? heading : 0,
           zoom: offZoom ?? Math.max(map.getZoom() < 15 ? 17 : map.getZoom(), 15),
           padding: { top: Math.round(mapEl.clientHeight * 0.35), bottom: 0, left: 0, right: 0 },
-          duration: 900,
+          duration: cameraMs,
           easing: (t: number) => t,
         });
       }
@@ -315,7 +322,12 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let insetMap: maplibregl.Map | undefined;
   function showInset(center: LngLat) {
     inset.hidden = false;
-    if (insetMap) return;
+    if (insetMap) {
+      // Jumping along the route can go straight from one path choice to another.
+      const c = insetMap.getCenter();
+      if (Math.abs(c.lng - center[0]) > 1e-6 || Math.abs(c.lat - center[1]) > 1e-6) insetMap.jumpTo({ center, bearing: map.getBearing() });
+      return;
+    }
     insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 18.5, interactive: false, attributionControl: false, bearing: map.getBearing() });
     insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep); } });
   }
@@ -343,7 +355,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       heading = gpsHeading;
     }
     if (at !== undefined && at > prep.total - 20 && !offRoute) {
-      if (!arrived) say('You have arrived.');
+      if (!arrived && !scrubbing) say('You have arrived.');
       arrived = true;
     }
     gpsText = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
@@ -368,10 +380,47 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     slower.addEventListener('click', () => setSpeed(speedIndex - 1));
     faster.addEventListener('click', () => setSpeed(speedIndex + 1));
     setSpeed(speedIndex);
-    simTimer = setInterval(() => {
-      s = Math.min(prep.total, s + (SIM_SPEEDS[speedIndex] / 3.6) * (SIM_TICK_MS / 1000));
+
+    const moveTo = (metres: number) => {
+      s = metres;
+      seekInput.value = String(s);
+      seekInput.setAttribute('aria-valuetext', `${formatDistance(s)} of ${formatDistance(prep.total)}`);
+      seek.style.setProperty('--progress', String(s / prep.total));
       onPosition(pointAt(prep.line, prep.cum, s).point, 5);
-      if (s >= prep.total) { clearInterval(simTimer); simControls.hidden = true; }
+    };
+    // Jump anywhere on the route, as if the ride had just reached that point.
+    const seekTo = (metres: number) => {
+      const to = Math.max(0, Math.min(prep.total, metres));
+      at = to;
+      arrived = false;
+      offCount = wrongCount = 0;
+      spoken.clear();
+      if ('speechSynthesis' in window) speechSynthesis.cancel();
+      followPausedUntil = 0;
+      recenter.hidden = true;
+      cameraMs = 0;
+      moveTo(to);
+      cameraMs = 900;
+    };
+    const seekToPointer = (e: PointerEvent) => {
+      const track = seekInput.getBoundingClientRect();
+      seekTo(((e.clientX - track.left - SEEK_THUMB_PX / 2) / (track.width - SEEK_THUMB_PX)) * prep.total);
+    };
+    seek.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      seek.setPointerCapture(e.pointerId);
+      scrubbing = true;
+      seekToPointer(e);
+    });
+    seek.addEventListener('pointermove', (e) => { if (scrubbing && e.isPrimary) seekToPointer(e); });
+    // Fires on release and on cancel.
+    seek.addEventListener('lostpointercapture', () => { scrubbing = false; });
+    seekInput.addEventListener('input', () => seekTo(Number(seekInput.value)));
+
+    simTimer = setInterval(() => {
+      if (scrubbing || s >= prep.total) return; // at the end, wait in case you drag back
+      moveTo(Math.min(prep.total, s + (SIM_SPEEDS[speedIndex] / 3.6) * (SIM_TICK_MS / 1000)));
     }, SIM_TICK_MS);
   } else if ('geolocation' in navigator) {
     watchId = navigator.geolocation.watchPosition(

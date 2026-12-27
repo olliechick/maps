@@ -87,6 +87,13 @@ body.dragging .list { outline: 6px dashed var(--ink); outline-offset: -10px; }
 .sim-speed { min-width: 84px; padding: 6px 8px; background: var(--ink); color: var(--paper); border-radius: 8px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
 .sim-speed strong { display: block; font-size: 1.8rem; font-weight: 900; line-height: 1; }
 .recenter { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; font-size: 1.2rem; background: var(--ink); color: var(--paper); }
+.seek { --thumb: 28px; --progress: 0; padding: 0 12px; background: var(--paper); border-top: 5px solid var(--ink); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.seek:not([hidden]) + .ride-bar { border-top: 0; }
+.seek input { display: block; width: 100%; height: 44px; margin: 0; background: none; appearance: none; -webkit-appearance: none; pointer-events: none; }
+.seek input::-webkit-slider-runnable-track { height: 12px; border: 3px solid var(--ink); border-radius: 6px; background: linear-gradient(var(--red), var(--red)) no-repeat 0 0 / calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--progress)) 100%, var(--paper); }
+.seek input::-moz-range-track { height: 12px; border: 3px solid var(--ink); border-radius: 6px; background: linear-gradient(var(--red), var(--red)) no-repeat 0 0 / calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--progress)) 100%, var(--paper); }
+.seek input::-webkit-slider-thumb { box-sizing: border-box; width: var(--thumb); height: var(--thumb); border: 4px solid var(--ink); border-radius: 50%; background: var(--red); -webkit-appearance: none; margin-top: -11px; }
+.seek input::-moz-range-thumb { box-sizing: border-box; width: var(--thumb); height: var(--thumb); border: 4px solid var(--ink); border-radius: 50%; background: var(--red); }
 .ride-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); border-top: 5px solid var(--ink); background: var(--paper); }
 .ride-bar button { min-width: 56px; min-height: 52px; font-size: 1.2rem; }
 .ride-bar .remaining { flex: 1; text-align: center; font-size: 1.5rem; font-weight: 900; font-variant-numeric: tabular-nums; }
