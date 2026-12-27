@@ -6,7 +6,7 @@ import { STYLE_URL } from '../map-config.ts';
 import { routeMapAvailable } from '../offline/save.ts';
 import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
 import {
-  activeChoice, activeDeadEnd, activeParallel, newRanges, nextTurn, OFF_ROUTE_M, oppositeSide, PARALLEL_WARN_M, prepare,
+  activeChoice, activeDeadEnd, activeParallel, nextTurn, OFF_ROUTE_M, oppositeSide, paintStretches, PARALLEL_WARN_M, prepare,
   routeBearing, snap, wrongLane, type PlacedParallel, type PlacedTurn, type Prepared,
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
@@ -62,15 +62,16 @@ function showParallels(map: maplibregl.Map, prep: Prepared, shown: PlacedParalle
   });
 }
 
+/** The route's coloured stretches when the rider is at `at`. `order` is the drawing order. */
+const routePaint = (prep: Prepared, at?: number) => ({
+  type: 'FeatureCollection' as const,
+  features: paintStretches(prep, at).map((s, order) => ({ ...lineFeature(sliceByDistance(prep.line, prep.cum, s.from, s.to)), properties: { kind: s.kind, order } })),
+});
 
-function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
+function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   const hasSegments = !!prep.doc.segments?.length;
   map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
-  map.addSource('new', {
-    type: 'geojson',
-    data: { type: 'FeatureCollection', features: newRanges(prep).map(([a, b]) => lineFeature(sliceByDistance(prep.line, prep.cum, a, b))) },
-  });
-  map.addSource('done', { type: 'geojson', data: lineFeature([]) });
+  map.addSource('paint', { type: 'geojson', data: routePaint(prep, at) });
   // Filled by showParallels() for the section being approached or ridden only: on an
   // out-and-back, one leg's lane to avoid is the route's own line on the other leg.
   map.addSource('avoid', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -83,9 +84,14 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
   // The route's own lane beside a parallel: drawn a little thicker, with a black edge.
   map.addLayer({ id: 'parallel-casing', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(23) } });
   map.addLayer({ id: 'parallel-edge', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.route, 'line-width': w(17) } });
-  map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': hasSegments ? COLOURS.ridden : COLOURS.route, 'line-width': w(11) } });
-  map.addLayer({ id: 'route-new', type: 'line', source: 'new', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(11) } });
-  map.addLayer({ id: 'route-done', type: 'line', source: 'done', layout: lineLayout, paint: { 'line-color': COLOURS.done, 'line-width': w(11) } });
+  map.addLayer({
+    id: 'route-line', type: 'line', source: 'paint',
+    layout: { ...lineLayout, 'line-sort-key': ['get', 'order'] },
+    paint: {
+      'line-color': ['match', ['get', 'kind'], 'done', COLOURS.done, 'new', COLOURS.new, hasSegments ? COLOURS.ridden : COLOURS.route],
+      'line-width': w(11),
+    },
+  });
   // The lane not to take: thick grey, crossed out with red ✕s. Drawn over the route, since it can be
   // the route's other leg.
   map.addLayer({ id: 'avoid-line', type: 'line', source: 'avoid', layout: lineLayout, paint: { 'line-color': COLOURS.avoid, 'line-width': w(13) } });
@@ -281,7 +287,9 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     if (!loaded) return;
     // Map layers
     if (at !== undefined) {
-      (map.getSource('done') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: sliceByDistance(prep.line, prep.cum, 0, at) } });
+      const paint = routePaint(prep, at);
+      (map.getSource('paint') as GeoJSONSource).setData(paint);
+      (insetMap?.getSource('paint') as GeoJSONSource | undefined)?.setData(paint);
     }
     // Cross out the other lane only near the section it belongs to.
     // The section you're in, or else the next one within 300 m. Never two at once: on an
@@ -329,7 +337,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       return;
     }
     insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 18.5, interactive: false, attributionControl: false, bearing: map.getBearing() });
-    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep); } });
+    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); } });
   }
   function hideInset() {
     inset.hidden = true;

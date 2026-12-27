@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalise, parseJson, toGpx } from '../src/route/parse.ts';
-import { activeDeadEnd, activeParallel, nextTurn, prepare, snap, wrongLane } from '../src/route/nav.ts';
+import { activeDeadEnd, activeParallel, nextTurn, paintStretches, prepare, snap, TRAIL_M, wrongLane, type Prepared } from '../src/route/nav.ts';
 import { turnsFromOsrm } from '../src/route/osrm.ts';
 import type { LngLat, RouteDoc } from '../src/route/types.ts';
 import { the } from '../src/ui/words.ts';
@@ -134,4 +134,56 @@ test('tile maths', () => {
   assert.ok(corridor.size > 5 && corridor.size < 30, `corridor ${corridor.size}`);
   assert.ok(lineInBox(line, CHRISTCHURCH.bbox));
   assert.equal(savedTileKey('14/1/2'), 'https://tiles.openfreemap.org/saved/14/1/2.pbf');
+});
+
+// Out 1000 m east, round a loop, and home along the same road, with a 100 m dead end on the loop.
+const M_LNG = 1 / (111195 * Math.cos((43.5 * Math.PI) / 180)), M_LAT = 1 / 111195;
+const xy: [number, number][] = [
+  [0, 0], [1000, 0], [1000, 500], [1500, 500], [1600, 500], [1500, 500], [1500, 0], [1000, 0], [0, 0],
+];
+const lollipop = prepare(normalise({
+  format: 'maps-route', version: 1, name: 'L',
+  line: xy.map(([x, y]): LngLat => [172.6 + x * M_LNG, -43.5 + y * M_LAT]),
+  segments: [{ from: 0, to: 1, new: true }],
+}));
+
+/** The colour on show at a place: the last stretch painted over it. */
+function colourAt(prep: Prepared, at: number, x: number, y: number) {
+  const { cum } = prep;
+  const passes = xy.slice(1).flatMap(([bx, by], i) => {
+    const [ax, ay] = xy[i];
+    const len = Math.hypot(bx - ax, by - ay);
+    const t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len ** 2;
+    const off = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
+    return t >= 0 && t <= 1 && off < 1 ? [cum[i] + (cum[i + 1] - cum[i]) * t] : [];
+  });
+  return paintStretches(prep, at).filter((s) => passes.some((p) => p >= s.from && p <= s.to)).at(-1)?.kind;
+}
+
+test('before the start the whole route has its own colours', () => {
+  assert.equal(colourAt(lollipop, 0, 1000, 250), 'route');
+  assert.ok(paintStretches(lollipop).every((s) => s.kind !== 'done'));
+});
+
+test('a shared road is grey just behind, and coloured again further back', () => {
+  assert.equal(colourAt(lollipop, 800, 800 - TRAIL_M + 50, 0), 'done');
+  assert.equal(colourAt(lollipop, 800, 800 - TRAIL_M - 50, 0), 'route', 'no longer new on the way home');
+  assert.equal(colourAt(lollipop, 800, 900, 0), 'new');
+});
+
+test('road you will not return to stays grey', () => {
+  assert.equal(colourAt(lollipop, lollipop.cum[6], 1000, 250), 'done');
+});
+
+test('heading home, the shared road is coloured ahead and grey behind', () => {
+  const at = lollipop.cum[7] + 400; // 600 m from home
+  assert.equal(colourAt(lollipop, at, 550, 0), 'route');
+  assert.equal(colourAt(lollipop, at, 50, 0), 'route');
+  assert.equal(colourAt(lollipop, at, 700, 0), 'done');
+});
+
+test('leaving a dead end, the way out is not grey', () => {
+  const at = lollipop.cum[4] + 20;
+  assert.equal(colourAt(lollipop, at, 1550, 500), 'route');
+  assert.equal(colourAt(lollipop, at, 1590, 500), 'done');
 });

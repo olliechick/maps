@@ -7,6 +7,8 @@ export const OFF_ROUTE_M = 25;
 export const WRONG_LANE_M = 20;
 /** The "stay on" banner shows from this far before a parallel section. */
 export const PARALLEL_WARN_M = 80;
+/** The last stretch ridden stays grey for this far behind, and the next stretch keeps its colour this far ahead. */
+export const TRAIL_M = 300;
 
 export interface PlacedTurn extends Turn { at: number; deadEnd: boolean }
 export interface PlacedChoice extends PathChoice { at: number }
@@ -96,6 +98,29 @@ export function activeDeadEnd(prep: Prepared, at: number): PlacedDeadEnd | undef
 /** Along-route metres flagged new, as [from, to] distance ranges. */
 export function newRanges(prep: Prepared): [number, number][] {
   return (prep.doc.segments ?? []).filter((s) => s.new).map((s) => [prep.cum[s.from], prep.cum[s.to]]);
+}
+
+export interface Stretch { from: number; to: number; kind: 'route' | 'new' | 'done' }
+
+/**
+ * How to colour the route at `at`, as stretches to paint in order (later ones cover earlier ones).
+ * It matters where the route reuses a road: ridden road is grey unless you're coming back to it,
+ * the trail just behind is grey regardless, and the road just ahead is never grey (at a dead end
+ * it is the same road as the trail).
+ */
+export function paintStretches(prep: Prepared, at = 0): Stretch[] {
+  const fresh = newRanges(prep);
+  const done = (from: number, to: number): Stretch[] => [{ from: Math.max(0, from), to, kind: 'done' }];
+  const toRide = (from: number, to: number): Stretch[] => [
+    { from, to, kind: 'route' },
+    ...fresh.map(([a, b]): Stretch => ({ from: Math.max(a, from), to: Math.min(b, to), kind: 'new' })),
+  ];
+  return [
+    ...done(0, at),
+    ...toRide(at, prep.total),
+    ...done(at - TRAIL_M, at),
+    ...toRide(at, Math.min(prep.total, at + TRAIL_M)),
+  ].filter((s) => s.to > s.from);
 }
 
 /** The parallel section being approached (from 80 m before `i`) or ridden (until `j`). */
