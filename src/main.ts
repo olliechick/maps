@@ -9,6 +9,8 @@ import { loadSettings, saveSettings } from './settings.ts';
 import { deleteRoute, exportBackup, getRoute, listRoutes, renameRoute, type SavedRoute } from './store.ts';
 import { download, h, safeName, toast } from './ui/dom.ts';
 
+declare const __BUILD_TIME__: string;
+
 const app = document.getElementById('app')!;
 
 function report(r: ImportResult) {
@@ -142,9 +144,17 @@ async function showList() {
           h('button', { onclick: async () => download(`maps-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportBackup()), 'application/json') }, 'Export all'),
           h('button', { onclick: () => backupInput.click() }, 'Import all'), backupInput)),
       h('footer', {},
-        h('p', {}, 'Routes are read and stored in this browser only. Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'))),
+        h('p', {}, 'Routes are read and stored in this browser only. Map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright' }, 'OpenStreetMap contributors'), ', tiles by ', h('a', { href: 'https://openfreemap.org' }, 'OpenFreeMap'), '.'),
+        h('p', {}, version))),
   );
 }
+
+/** When this build was made, in local time: v2026-12-27.14:05 */
+const version = (() => {
+  const d = new Date(__BUILD_TIME__);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `v${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.${two(d.getHours())}:${two(d.getMinutes())}`;
+})();
 
 function routeItem(r: SavedRoute) {
   const meta = [formatDistance(r.distance_m), r.new_m ? `${(r.new_m / 1000).toFixed(1)} km new` : null, new Date(r.added).toLocaleDateString('en-NZ')].filter(Boolean).join(' · ');

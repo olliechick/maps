@@ -38,6 +38,7 @@ function precacheServiceWorker(): Plugin {
 }
 
 export default defineConfig({
+  define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
   build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 1500 }, // MapLibre is big; it loads only on the ride screen
   plugins: [precacheServiceWorker()],
 });
