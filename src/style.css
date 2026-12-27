@@ -81,6 +81,11 @@ body.dragging .list { outline: 6px dashed var(--ink); outline-offset: -10px; }
 .map-wrap .ride-map { position: absolute; inset: 0; width: 100%; height: 100%; }
 .map-wrap .inset { position: absolute; right: 10px; top: 10px; width: 42%; aspect-ratio: 1; border: 5px solid var(--ink); border-radius: 12px; overflow: hidden; z-index: 3; background: var(--paper); }
 .gps-status { position: absolute; left: 10px; top: 10px; background: var(--ink); color: var(--paper); font-weight: 800; padding: 8px 12px; border-radius: 8px; z-index: 3; font-size: 1.1rem; }
+.sim-controls { position: absolute; left: 10px; bottom: 48px; z-index: 3; display: flex; flex-direction: column-reverse; align-items: stretch; gap: 6px; }
+.sim-controls button { min-width: 56px; min-height: 52px; padding: 0; font-size: 1.8rem; line-height: 1; }
+.sim-controls button:disabled { background: var(--paper); border-style: dashed; cursor: default; }
+.sim-speed { min-width: 84px; padding: 6px 8px; background: var(--ink); color: var(--paper); border-radius: 8px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.sim-speed strong { display: block; font-size: 1.8rem; font-weight: 900; line-height: 1; }
 .recenter { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; font-size: 1.2rem; background: var(--ink); color: var(--paper); }
 .ride-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); border-top: 5px solid var(--ink); background: var(--paper); }
 .ride-bar button { min-width: 56px; min-height: 52px; font-size: 1.2rem; }
@@ -92,4 +97,5 @@ body.dragging .list { outline: 6px dashed var(--ink); outline-offset: -10px; }
 @media (orientation: landscape) and (max-height: 500px) {
   .turn-panel .arrow { width: 22vmin; }
   .turn-panel .dist { font-size: 12vmin; }
+  .sim-controls { flex-direction: row; bottom: 14px; }
 }

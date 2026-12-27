@@ -21,7 +21,7 @@ npm test           # unit tests (Node's built-in runner)
 npm run build      # type-check and build to dist/
 ```
 
-To try the ride screen without riding, load the demo route and pick **⋯ → Simulate ride**.
+To try the ride screen without riding, load the demo route and pick **⋯ → Simulate ride**. Use **+** and **−** on the map to change the simulated speed.
 
 The map uses [OpenFreeMap](https://openfreemap.org) vector tiles (free, no key) with OpenStreetMap data. The service worker keeps up to 4000 recently seen tiles, plus saved maps, which it never trims.
 

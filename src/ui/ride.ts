@@ -100,6 +100,11 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared) {
   map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
 }
 
+// Simulated riding speeds in km/h. The fast ones are for skipping through long routes.
+const SIM_SPEEDS = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
+const SIM_DEFAULT = SIM_SPEEDS.indexOf(30);
+const SIM_TICK_MS = 500;
+
 export interface RideOptions { simulate?: boolean; onExit: () => void }
 
 export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions) {
@@ -130,7 +135,11 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   const voiceBtn = h('button', { 'aria-label': 'Voice' });
   const exitBtn = h('button', { 'aria-label': 'End ride' }, '✕');
   const bar = h('div', { class: 'ride-bar' }, exitBtn, remaining, orientBtn, voiceBtn);
-  const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, recenter), bar);
+  const slower = h('button', { 'aria-label': 'Slower' }, '−');
+  const faster = h('button', { 'aria-label': 'Faster' }, '+');
+  const simSpeed = h('div', { class: 'sim-speed', role: 'status' });
+  const simControls = h('div', { class: 'sim-controls', hidden: !opts.simulate }, slower, simSpeed, faster);
+  const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, simControls, recenter), bar);
   app.replaceChildren(root);
 
   const map = new maplibregl.Map({
@@ -349,11 +358,21 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let simTimer: ReturnType<typeof setInterval> | undefined;
   if (opts.simulate) {
     let s = 0;
+    let speedIndex = SIM_DEFAULT;
+    const setSpeed = (i: number) => {
+      speedIndex = Math.max(0, Math.min(SIM_SPEEDS.length - 1, i));
+      simSpeed.replaceChildren(h('strong', {}, String(SIM_SPEEDS[speedIndex])), ' km/h');
+      slower.disabled = speedIndex === 0;
+      faster.disabled = speedIndex === SIM_SPEEDS.length - 1;
+    };
+    slower.addEventListener('click', () => setSpeed(speedIndex - 1));
+    faster.addEventListener('click', () => setSpeed(speedIndex + 1));
+    setSpeed(speedIndex);
     simTimer = setInterval(() => {
-      s = Math.min(prep.total, s + 4); // ~29 km/h at 2 ticks/s, to keep demos short
+      s = Math.min(prep.total, s + (SIM_SPEEDS[speedIndex] / 3.6) * (SIM_TICK_MS / 1000));
       onPosition(pointAt(prep.line, prep.cum, s).point, 5);
-      if (s >= prep.total) clearInterval(simTimer);
-    }, 500);
+      if (s >= prep.total) { clearInterval(simTimer); simControls.hidden = true; }
+    }, SIM_TICK_MS);
   } else if ('geolocation' in navigator) {
     watchId = navigator.geolocation.watchPosition(
       (p) => onPosition([p.coords.longitude, p.coords.latitude], p.coords.accuracy, p.coords.heading, p.coords.speed),
