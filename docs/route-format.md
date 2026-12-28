@@ -15,7 +15,8 @@ A route is one JSON file. Any tool can write one; the app also reads plain GPX a
   "turns": [{ "i": 41, "type": "left", "street": "Example St", "instruction": "Turn left onto Example St" }],
   "pathChoices": [{ "i": 120, "chosen": "fine gravel by the river", "chosenSurface": "fine_gravel", "other": "sealed path", "otherSurface": "asphalt", "otherSide": "left" }],
   "deadEnds": [{ "from": 200, "turn": 214, "to": 228, "street": "Example Pl" }],
-  "parallels": [{ "i": 300, "j": 340, "use": "river path", "avoid": "Example Rd", "avoidSide": "right", "avoidLine": [[172.63, -43.52], [172.631, -43.521]], "new_m": 420 }]
+  "parallels": [{ "i": 300, "j": 340, "use": "river path", "avoid": "Example Rd", "avoidSide": "right", "avoidLine": [[172.63, -43.52], [172.631, -43.521]], "new_m": 420 }],
+  "nearby": [{ "i": 300, "j": 340, "line": [[172.63, -43.52], [172.631, -43.521]], "kind": "road", "name": "Example Rd", "new": false }]
 }
 ```
 
@@ -33,8 +34,9 @@ Everything points into `line` by **vertex index**, not by distance, so tools don
 | `pathChoices` | no | Where two paths run side by side. `chosen` and `other` are short descriptions; `otherSide` (`left`/`right`) is where the path *not* to take is, relative to the direction of travel. `*Surface` uses OSM `surface` values. |
 | `deadEnds` | no | Out-and-backs on no-exit streets: enter at `from`, turn around at `turn`, leave at `to`. The app says "Dead end: ride to the end and come back" instead of a generic U-turn. |
 | `parallels` | no | Where vertices `i`–`j` run right beside another road or path and the rider must keep to the route's one. `use` names the route's lane, `avoid` the other; `avoidSide` (`left`/`right`) is where the other one is; `avoidLine` is its geometry, drawn crossed out on the map and used to spot a rider in the wrong lane. `new_m` is the new metres in the section. |
+| `nearby` | no | Every road or path beside vertices `i`–`j` (within about 18 m, running the same way) that the route does not take, including any also in `parallels`. `kind` is `road` or `path`; `name` and `new` (not ridden yet) are optional and not shown yet. The app draws these greyed and crossed out. Leave the whole field out to have the app find them in OpenStreetMap; an empty list means there are none. |
 
-Unknown fields are ignored. Indices outside `line` are clamped.
+Unknown fields are ignored. Indices outside `line` are clamped. Loading a route again with the same `line` and `turns` updates the saved one.
 
 ## GPX export
 

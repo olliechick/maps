@@ -1,5 +1,5 @@
 import { cumulative } from './geo.ts';
-import { TURN_TYPES, type LngLat, type Parallel, type RouteDoc, type Segment } from './types.ts';
+import { TURN_TYPES, type LngLat, type Nearby, type Parallel, type RouteDoc, type Segment } from './types.ts';
 
 export class NotARouteError extends Error {}
 
@@ -113,6 +113,7 @@ export function normalise(r: RouteDoc): RouteDoc {
       ? r.deadEnds.map((d) => ({ ...d, from: clampIdx(d.from, n), turn: clampIdx(d.turn, n), to: clampIdx(d.to, n) }))
       : undefined,
     parallels: Array.isArray(r.parallels) ? r.parallels.map((p) => normaliseParallel(p, n)).filter((p) => p !== null) : undefined,
+    nearby: Array.isArray(r.nearby) ? r.nearby.map((b) => normaliseNearby(b, n)).filter((b) => b !== null) : undefined,
   };
   return out;
 }
@@ -129,6 +130,19 @@ function normaliseParallel(p: Parallel, n: number): Parallel | null {
     avoidSide: p.avoidSide === 'right' ? 'right' : 'left',
     avoidLine: avoidLine.length >= 2 ? avoidLine : [],
     ...(Number.isFinite(p.new_m) ? { new_m: p.new_m } : {}),
+  };
+}
+
+function normaliseNearby(b: Nearby, n: number): Nearby | null {
+  if (!b || typeof b !== 'object') return null;
+  const i = clampIdx(b.i, n), j = clampIdx(b.j, n);
+  const line = Array.isArray(b.line) ? cleanLine(b.line) : [];
+  if (j <= i || line.length < 2) return null;
+  return {
+    i, j, line,
+    kind: b.kind === 'path' ? 'path' : 'road',
+    ...(b.name ? { name: String(b.name) } : {}),
+    ...(typeof b.new === 'boolean' ? { new: b.new } : {}),
   };
 }
 

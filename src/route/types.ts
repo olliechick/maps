@@ -73,6 +73,17 @@ export interface Parallel {
   new_m?: number;
 }
 
+/** A road or path running beside vertices `i`–`j` that the route doesn't take. */
+export interface Nearby {
+  i: number;
+  j: number;
+  line: LngLat[];
+  kind: 'road' | 'path';
+  name?: string;
+  /** Not ridden yet. Missing if the route's maker doesn't know. */
+  new?: boolean;
+}
+
 export interface RouteDoc {
   format: 'maps-route';
   version: 1;
@@ -87,4 +98,6 @@ export interface RouteDoc {
   pathChoices?: PathChoice[];
   deadEnds?: DeadEnd[];
   parallels?: Parallel[];
+  /** All such lines. If missing, the app finds them in the map instead. */
+  nearby?: Nearby[];
 }

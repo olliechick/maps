@@ -17,8 +17,8 @@ export async function importText(text: string, filename: string): Promise<Import
     } catch { /* fall through to the parser's error */ }
   }
   const doc = parseRouteText(text, filename);
-  const { route, existed } = await saveDoc(doc);
-  return { routes: [route], messages: [existed ? `"${route.name}" is already saved.` : `Added "${route.name}".`] };
+  const { route, existed, updated } = await saveDoc(doc);
+  return { routes: [route], messages: [updated ? `Updated "${route.name}".` : existed ? `"${route.name}" is already saved.` : `Added "${route.name}".`] };
 }
 
 export async function importFiles(files: Iterable<File>): Promise<ImportResult> {

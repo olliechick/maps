@@ -4,9 +4,10 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { STYLE_URL } from '../map-config.ts';
 import { routeMapAvailable } from '../offline/save.ts';
-import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
+import { CROSS_GAP_M, lineKind, linesBeside, linesToCheck, type Beside, type MapLine } from '../route/beside.ts';
+import { bearing, compass, cumulative, distance, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
 import {
-  activeChoice, activeDeadEnd, activeParallel, arrowsAhead, nextTurn, OFF_ROUTE_M, oppositeSide, paintStretches, PARALLEL_WARN_M, prepare,
+  activeChoice, activeDeadEnd, activeParallel, arrowsAhead, distanceToLine, nextTurn, OFF_ROUTE_M, oppositeSide, paintStretches, PARALLEL_WARN_M, prepare,
   routeBearing, snap, wrongLane, type PlacedParallel, type PlacedTurn, type Prepared,
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
@@ -18,7 +19,7 @@ import { cap, the } from './words.ts';
 
 maplibregl.setWorkerUrl(workerUrl);
 
-const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#8c8c8c' };
+const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0' };
 
 /** A red ✕ with a white outline, repeated along lanes the rider must not take. */
 function crossImage(): ImageData {
@@ -29,6 +30,17 @@ function crossImage(): ImageData {
   const cross = () => { ctx.beginPath(); ctx.moveTo(12, 12); ctx.lineTo(36, 36); ctx.moveTo(36, 12); ctx.lineTo(12, 36); ctx.stroke(); };
   ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 16; cross();
   ctx.strokeStyle = COLOURS.new; ctx.lineWidth = 9; cross();
+  return ctx.getImageData(0, 0, size, size);
+}
+
+/** A no-entry sign, for where another road or path splits off from the route. */
+function noEntryImage(): ImageData {
+  const size = 72;
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.canvas.width = ctx.canvas.height = size;
+  const disc = (r: number, colour: string) => { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(36, 36, r, 0, 2 * Math.PI); ctx.fill(); };
+  disc(36, '#ffffff'); disc(31, COLOURS.new);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(18, 30, 36, 12);
   return ctx.getImageData(0, 0, size, size);
 }
 
@@ -62,13 +74,54 @@ function tuneBasemap(map: maplibregl.Map) {
 
 const lineFeature = (coords: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } });
 
-/** Draw the crossed-out lane and the emphasised route section for these parallels only. */
-function showParallels(map: maplibregl.Map, prep: Prepared, shown: PlacedParallel[]) {
-  (map.getSource('avoid') as GeoJSONSource | undefined)?.setData({
-    type: 'FeatureCollection', features: shown.filter((p) => p.avoidLine.length >= 2).map((p) => lineFeature(p.avoidLine)),
+const pointFeature = (point: LngLat, properties: Record<string, unknown>) => ({ type: 'Feature' as const, properties, geometry: { type: 'Point' as const, coordinates: point } });
+
+/** Roads and paths in the map tiles on screen. These work offline, like the tiles. */
+function mapLines(map: maplibregl.Map): MapLine[] {
+  const source = map.getLayer('highway_minor')?.source;
+  if (!source) return [];
+  return map.querySourceFeatures(source, { sourceLayer: 'transportation' }).flatMap((f): MapLine[] => {
+    const kind = lineKind(f.properties);
+    if (!kind) return [];
+    if (f.geometry.type === 'LineString') return [{ kind, line: f.geometry.coordinates as LngLat[] }];
+    if (f.geometry.type === 'MultiLineString') return (f.geometry.coordinates as LngLat[][]).map((line) => ({ kind, line }));
+    return [];
+  });
+}
+
+/**
+ * Grey out the roads and paths beside the route, with red crosses, and a no-entry sign where one
+ * splits off. Parallels the route file flags are always shown; the rest come from its
+ * `nearby` lines or, without those, the map.
+ */
+function showAvoid(map: maplibregl.Map, prep: Prepared, flagged: PlacedParallel[], beside: Beside[]) {
+  const lines = flagged.map((p) => p.avoidLine).filter((l) => l.length >= 2);
+  // The map usually has the flagged line too. Draw it once.
+  const isFlagged = (b: Beside) => lines.some((l) => b.line.filter((p) => distanceToLine(p, l) < 4).length > b.line.length / 2);
+  const found = beside.filter((b) => !isFlagged(b));
+  const crosses = [
+    ...found.flatMap((b) => b.crosses),
+    ...lines.flatMap((l) => {
+      const cum = cumulative(l), marks: Beside['crosses'] = [];
+      for (let d = CROSS_GAP_M / 2; d < cum[cum.length - 1]; d += CROSS_GAP_M) {
+        const { point, seg } = pointAt(l, cum, d);
+        marks.push({ point, bearing: bearing(l[seg], l[seg + 1]) });
+      }
+      return marks;
+    }),
+  ];
+  // A flagged line keeps the sign the map gave it.
+  const signs = beside.flatMap((b) => (b.sign ? [b.sign] : []));
+  (map.getSource('avoid') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [...lines, ...found.map((b) => b.line)].map(lineFeature) });
+  (map.getSource('avoid-marks') as GeoJSONSource | undefined)?.setData({
+    type: 'FeatureCollection',
+    features: [
+      ...crosses.filter((c) => signs.every((p) => distance(p, c.point) > 10)).map((c) => pointFeature(c.point, { kind: 'cross', bearing: c.bearing })),
+      ...signs.map((p) => pointFeature(p, { kind: 'sign' })),
+    ],
   });
   (map.getSource('parallel') as GeoJSONSource | undefined)?.setData({
-    type: 'FeatureCollection', features: shown.map((p) => lineFeature(prep.line.slice(p.i, p.j + 1))),
+    type: 'FeatureCollection', features: flagged.map((p) => lineFeature(prep.line.slice(p.i, p.j + 1))),
   });
 }
 
@@ -90,12 +143,14 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
   map.addSource('paint', { type: 'geojson', data: routePaint(prep, at) });
   map.addSource('arrows', { type: 'geojson', data: routeArrows(prep, at) });
-  // Filled by showParallels() for the section being approached or ridden only: on an
-  // out-and-back, one leg's lane to avoid is the route's own line on the other leg.
+  // Filled by showAvoid() for the stretch around the rider only: on an out-and-back, one leg's
+  // line to avoid is the route's own line on the other leg.
   map.addSource('avoid', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('avoid-marks', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('parallel', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   if (!map.hasImage('maps-route-arrow')) map.addImage('maps-route-arrow', arrowImage(), { pixelRatio: 4 });
   if (!map.hasImage('maps-avoid-cross')) map.addImage('maps-avoid-cross', crossImage(), { pixelRatio: 2 });
+  if (!map.hasImage('maps-no-entry')) map.addImage('maps-no-entry', noEntryImage(), { pixelRatio: 2 });
   map.addSource('back', { type: 'geojson', data: lineFeature([]) });
   const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
   const w = (base: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, base * 0.35, 17, base, 20, base * 2.2] as unknown as number;
@@ -120,19 +175,32 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
       'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': w(1), // as wide as the line
     },
   });
-  // The lane not to take: thick grey, crossed out with red ✕s. Drawn over the route, since it can be
-  // the route's other leg.
-  map.addLayer({ id: 'avoid-line', type: 'line', source: 'avoid', layout: lineLayout, paint: { 'line-color': COLOURS.avoid, 'line-width': w(13) } });
+  // Lines not to take: grey, with a few red crosses and a no-entry sign where one splits off.
+  // Drawn over the route, since one can be the route's other leg.
+  map.addLayer({ id: 'avoid-line', type: 'line', source: 'avoid', minzoom: 14, layout: lineLayout, paint: { 'line-color': COLOURS.avoid, 'line-width': w(7.5) } });
+  const markSize = ['interpolate', ['linear'], ['zoom'], 15, 0.5, 18, 0.95, 20, 1.5] as unknown as number;
   map.addLayer({
-    id: 'avoid-cross', type: 'symbol', source: 'avoid',
+    id: 'avoid-crosses', type: 'symbol', source: 'avoid-marks', minzoom: 15, filter: ['==', ['get', 'kind'], 'cross'],
     layout: {
-      'symbol-placement': 'line', 'symbol-spacing': 60, 'icon-image': 'maps-avoid-cross', 'icon-allow-overlap': true,
-      'icon-ignore-placement': true, 'icon-rotation-alignment': 'map',
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.7, 17, 1.5, 20, 2.4] as unknown as number,
+      'icon-image': 'maps-avoid-cross', 'icon-size': markSize, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map',
+    },
+  });
+  // Signs stay upright whichever way the map is turned.
+  map.addLayer({
+    id: 'avoid-signs', type: 'symbol', source: 'avoid-marks', minzoom: 15, filter: ['==', ['get', 'kind'], 'sign'],
+    layout: {
+      'icon-image': 'maps-no-entry', 'icon-size': markSize, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-rotation-alignment': 'viewport',
     },
   });
   map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
 }
+
+// Close enough that a cycleway and the road beside it are drawn apart.
+const RIDE_ZOOM = 18;
+// The lines beside the route are worked out again every so often, not on every GPS fix.
+const BESIDE_STEP_M = 25;
 
 // Simulated riding speeds in km/h. The fast ones are for skipping through long routes.
 const SIM_SPEEDS = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
@@ -185,7 +253,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     container: mapEl,
     style: STYLE_URL,
     center: prep.line[0],
-    zoom: 17,
+    zoom: RIDE_ZOOM,
     bearing: settings.orientation === 'heading' ? routeBearing(prep, 0) : 0,
     attributionControl: { compact: true },
     pitchWithRotate: false,
@@ -200,6 +268,10 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   const marker = new maplibregl.Marker({ element: markerEl, rotationAlignment: 'map' }).setLngLat(prep.line[0]).addTo(map);
   let loaded = false;
   map.on('load', () => { tuneBasemap(map); addRouteLayers(map, prep); loaded = true; render(); });
+  // More of the map has arrived, or you've moved it: look again for lines beside the route. Riding
+  // keeps the map moving, so it's rarely idle: the next position picks up new tiles instead.
+  map.on('sourcedata', (e) => { if (e.tile && e.sourceId === map.getLayer('highway_minor')?.source) besideStale = true; });
+  map.on('idle', () => { if (loaded) { besideStale = true; updateAvoid(); } });
 
   // State
   let at: number | undefined;
@@ -209,7 +281,12 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let offCount = 0;
   let wrong: PlacedParallel | undefined;
   let wrongCount = 0;
-  let shownParallels = '';
+  let flagged: PlacedParallel[] = [];
+  let beside: Beside[] = [];
+  let besideStep = -1;
+  let besideStale = true;
+  let shownAvoid = '[[],[]]';
+  let zoomBeforeOff: number | undefined;
   let followPausedUntil = 0;
   let arrived = false;
   let scrubbing = false; // dragging the progress bar: hold the ride and stay quiet
@@ -340,34 +417,54 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
         (m?.getSource('arrows') as GeoJSONSource | undefined)?.setData(arrows);
       }
     }
-    // Cross out the other lane only near the section it belongs to.
-    // The section you're in, or else the next one within 300 m. Never two at once: on an
-    // out-and-back the return section crosses out the lane you're riding now.
-    const current = at === undefined ? undefined : prep.parallels.find((p) => at! > p.iAt - PARALLEL_WARN_M && at! < p.jAt + 20);
-    const upcoming = current || at === undefined ? undefined : prep.parallels.find((p) => p.iAt > at! && p.iAt - at! < 300);
-    const near = current ? [current] : upcoming ? [upcoming] : [];
-    const nearKey = near.map((p) => p.i).join(',');
-    if (nearKey !== shownParallels) { shownParallels = nearKey; showParallels(map, prep, near); }
+    updateAvoid();
 
     const offFix = lost && pos && at !== undefined ? snap(prep, pos, at) : undefined;
     const back = offFix && pos ? [pos, offFix.point] : [];
     (map.getSource('back') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: back } });
 
     // Camera: when off route, zoom out far enough to show the way back.
-    const offZoom = offFix ? Math.max(13, Math.min(17, 17 - Math.log2(Math.max(60, offFix.dist) / 60))) : undefined;
+    const offZoom = offFix ? Math.max(13, Math.min(RIDE_ZOOM, RIDE_ZOOM - Math.log2(Math.max(30, offFix.dist) / 30))) : undefined;
     if (pos) {
       marker.setLngLat(pos).setRotation(heading);
       if (Date.now() > followPausedUntil) {
+        // Back on the route, go back to the zoom you had.
+        if (offZoom !== undefined) zoomBeforeOff ??= map.getZoom();
+        const zoom = offZoom ?? zoomBeforeOff ?? map.getZoom();
+        if (offZoom === undefined) zoomBeforeOff = undefined;
         map.easeTo({
           center: pos,
           bearing: settings.orientation === 'heading' ? heading : 0,
-          zoom: offZoom ?? Math.max(map.getZoom() < 15 ? 17 : map.getZoom(), 15),
+          zoom: offZoom ?? (zoom < 15 ? RIDE_ZOOM : zoom),
           padding: { top: Math.round(mapEl.clientHeight * 0.35), bottom: 0, left: 0, right: 0 },
           duration: cameraMs,
           easing: (t: number) => t,
         });
       }
     }
+  }
+
+  /** Redraw the lines not to take, if they've changed. */
+  function updateAvoid() {
+    // The flagged section you're in, or else the next one within 300 m. Never two at once: on an
+    // out-and-back the return section crosses out the lane you're riding now.
+    const here = at;
+    const current = here === undefined ? undefined : prep.parallels.find((p) => here > p.iAt - PARALLEL_WARN_M && here < p.jAt + 20);
+    const upcoming = current || here === undefined ? undefined : prep.parallels.find((p) => p.iAt > here && p.iAt - here < 300);
+    flagged = current ? [current] : upcoming ? [upcoming] : [];
+    const step = Math.floor((here ?? 0) / BESIDE_STEP_M);
+    // Zoomed out past 14, the tiles are too coarse to compare: keep what's there.
+    if ((besideStale || step !== besideStep) && map.getZoom() >= 14) {
+      besideStep = step;
+      // After a jump the camera catches up later, and only then are the right tiles here.
+      besideStale = pos !== undefined && distance(map.getCenter().toArray(), pos) > 100;
+      const from = step * BESIDE_STEP_M;
+      beside = linesBeside(prep, from, linesToCheck(prep, from, mapLines(map)));
+    }
+    const key = JSON.stringify([flagged.map((p) => p.i), beside]);
+    if (key === shownAvoid) return; // redrawing makes the map busy, then idle, then here again
+    shownAvoid = key;
+    showAvoid(map, prep, flagged, beside);
   }
 
   function showBanner(kind: string, title: string, detail: string) {
@@ -385,7 +482,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       if (Math.abs(c.lng - center[0]) > 1e-6 || Math.abs(c.lat - center[1]) > 1e-6) insetMap.jumpTo({ center, bearing: map.getBearing() });
       return;
     }
-    insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 18.5, interactive: false, attributionControl: false, bearing: map.getBearing() });
+    insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 19, interactive: false, attributionControl: false, bearing: map.getBearing() });
     insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); } });
   }
   function hideInset() {

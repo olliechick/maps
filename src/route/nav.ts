@@ -130,7 +130,7 @@ export function activeParallel(prep: Prepared, at: number): PlacedParallel | und
   return prep.parallels.find((p) => at > p.iAt - PARALLEL_WARN_M && at < p.jAt);
 }
 
-function distanceToLine(p: LngLat, line: LngLat[]): number {
+export function distanceToLine(p: LngLat, line: LngLat[]): number {
   let best = Infinity;
   for (let k = 0; k < line.length - 1; k++) best = Math.min(best, projectOnSegment(p, line[k], line[k + 1]).dist);
   return best;

@@ -56,13 +56,22 @@ export async function routeId(doc: RouteDoc): Promise<string> {
   return Array.from(hash.slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function saveDoc(doc: RouteDoc): Promise<{ route: SavedRoute; existed: boolean }> {
+export async function saveDoc(doc: RouteDoc): Promise<{ route: SavedRoute; existed: boolean; updated: boolean }> {
   const id = await routeId(doc);
   const existing = await getRoute(id);
-  if (existing) return { route: existing, existed: true };
+  if (existing) {
+    // The same route made again with more detail, such as nearby lines: take the new detail, but
+    // keep the name (you may have changed it) and the saved map.
+    const next = { ...doc, name: existing.name };
+    const details = (d: RouteDoc) => JSON.stringify({ ...d, name: '', created: '' });
+    if (details(next) === details(existing.doc)) return { route: existing, existed: true, updated: false };
+    const route: SavedRoute = { ...existing, distance_m: doc.distance_m ?? 0, new_m: doc.new_m, doc: next };
+    await putRoute(route);
+    return { route, existed: true, updated: true };
+  }
   const route: SavedRoute = { id, name: doc.name, added: new Date().toISOString(), distance_m: doc.distance_m ?? 0, new_m: doc.new_m, doc };
   await putRoute(route);
-  return { route, existed: false };
+  return { route, existed: false, updated: false };
 }
 
 export interface Backup { format: 'maps-backup'; version: 1; exported: string; routes: SavedRoute[] }
