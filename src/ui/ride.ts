@@ -216,8 +216,27 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let cameraMs = 900;
   const spoken = new Set<string>();
 
-  map.on('dragstart', () => { followPausedUntil = Date.now() + 15000; recenter.hidden = false; });
-  recenter.addEventListener('click', () => { followPausedUntil = 0; recenter.hidden = true; render(); });
+  // Moving the map stops it following you. On a real ride it comes back by itself after 15 s;
+  // a simulated one waits for Recentre, so you can watch the whole route while you drag along it.
+  const pauseFollow = () => { followPausedUntil = opts.simulate ? Infinity : Date.now() + 15000; recenter.hidden = false; };
+  map.on('dragstart', pauseFollow);
+  if (opts.simulate) {
+    // Zooming counts too. Watch the gestures themselves, because MapLibre's zoomstart
+    // doesn't reliably say whether a person or the follow camera caused it.
+    const down = new Map<number, { x: number; y: number }>();
+    mapEl.addEventListener('wheel', pauseFollow, { passive: true });
+    mapEl.addEventListener('dblclick', pauseFollow);
+    mapEl.addEventListener('pointerdown', (e) => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+    mapEl.addEventListener('pointermove', (e) => {
+      const from = down.get(e.pointerId);
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5) { down.delete(e.pointerId); pauseFollow(); }
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) mapEl.addEventListener(type, (e) => { down.delete(e.pointerId); });
+  }
+  recenter.addEventListener('click', () => { followPausedUntil = 0; recenter.hidden = true;
+    // Jump: you can be far away, and each new position restarts the glide before it arrives.
+    cameraMs = 0; render(); cameraMs = 900;
+  });
 
   function updateButtons() {
     orientBtn.textContent = settings.orientation === 'heading' ? '⬆ Ahead' : 'N Up';
@@ -434,8 +453,6 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       offCount = wrongCount = 0;
       spoken.clear();
       if ('speechSynthesis' in window) speechSynthesis.cancel();
-      followPausedUntil = 0;
-      recenter.hidden = true;
       cameraMs = 0;
       moveTo(to);
       cameraMs = 900;
