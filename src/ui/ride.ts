@@ -397,7 +397,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     } else if (choice) {
       showBanner('choice', `Take ${the(choice.chosen)}`, `Not ${the(choice.other)} on your ${choice.otherSide}`);
       sayOnce(`choice-${choice.at}`, `Path choice. Take ${the(choice.chosen)}, not ${the(choice.other)} on your ${choice.otherSide}.`);
-      showInset(prep.line[choice.i]);
+      // Just past where they split, so both ways on are in view.
+      showInset(pointAt(prep.line, prep.cum, choice.at + 6).point);
     } else if (parallel) {
       showBanner('choice', `Stay on ${the(parallel.use)}`, `Not ${the(parallel.avoid)} on your ${parallel.avoidSide}`);
       sayOnce(`parallel-${parallel.i}`, `Stay on ${the(parallel.use)}, not ${the(parallel.avoid)} on your ${parallel.avoidSide}.`);
@@ -465,6 +466,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     if (key === shownAvoid) return; // redrawing makes the map busy, then idle, then here again
     shownAvoid = key;
     showAvoid(map, prep, flagged, beside);
+    if (insetMap) showAvoid(insetMap, prep, flagged, beside);
   }
 
   function showBanner(kind: string, title: string, detail: string) {
@@ -474,6 +476,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   }
 
   let insetMap: maplibregl.Map | undefined;
+  // Keep the inset turned the same way as the map, through every bend and the N Up button.
+  map.on('rotate', () => insetMap?.setBearing(map.getBearing()));
   function showInset(center: LngLat) {
     inset.hidden = false;
     if (insetMap) {
@@ -483,7 +487,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       return;
     }
     insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 19, interactive: false, attributionControl: false, bearing: map.getBearing() });
-    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); } });
+    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); showAvoid(insetMap, prep, flagged, beside); } });
   }
   function hideInset() {
     inset.hidden = true;
