@@ -141,16 +141,24 @@ export interface RouteArrow { point: LngLat; bearing: number; metres: number }
 /**
  * Direction arrows for the next stretch. They sit at fixed distances along the route, so they stay
  * put on the road as you ride. Where the route doubles back over itself, only the way you'll go
- * first gets arrows, so they never point both ways on one road.
+ * first gets arrows, and they stop where it comes back past you: until you turn round at a dead
+ * end, the road behind you has none.
  */
 export function arrowsAhead(prep: Prepared, at = 0): RouteArrow[] {
   const { line, cum, total } = prep;
   const arrows: RouteArrow[] = [];
+  const here = pointAt(line, cum, at).point;
+  const course = (s: number) => bearing(pointAt(line, cum, s - 3).point, pointAt(line, cum, s + 3).point);
+  const heading = course(at);
+  // Coming back past you the other way. Going the same way doesn't count: that's a wiggle at a crossing.
+  const comesBack = (path: LngLat[]) => path.slice(1).some((b, k) =>
+    projectOnSegment(here, path[k], b).dist < 8 && Math.abs(((bearing(path[k], b) - heading + 540) % 360) - 180) > 135);
   for (let s = (Math.floor(at / ARROW_GAP_M) + 1) * ARROW_GAP_M; s < Math.min(total, at + TRAIL_M); s += ARROW_GAP_M) {
     const point = pointAt(line, cum, s).point;
+    if (comesBack(sliceByDistance(line, cum, at + 30, s))) break;
     const before = sliceByDistance(line, cum, at, s - 15);
     if (before.length && distanceToLine(point, before) < 8) continue;
-    arrows.push({ point, bearing: bearing(pointAt(line, cum, s - 3).point, pointAt(line, cum, s + 3).point), metres: s });
+    arrows.push({ point, bearing: course(s), metres: s });
   }
   return arrows;
 }

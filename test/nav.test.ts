@@ -201,8 +201,15 @@ test('at the junction, arrows go straight on, not down the road back', () => {
 });
 
 test('arrows never point both ways at a dead end', () => {
-  const inward = arrowsAhead(lollipop, lollipop.cum[4] - 80).filter((a) => a.point[0] > 172.6 + 1510 * M_LNG);
+  // Every arrow counts, including any on the road behind you.
+  const inward = arrowsAhead(lollipop, lollipop.cum[4] - 80);
   assert.ok(inward.length >= 2 && inward.every((a) => Math.abs(a.bearing - 90) < 1));
   const outward = arrowsAhead(lollipop, lollipop.cum[4] + 5).filter((a) => a.point[0] > 172.6 + 1510 * M_LNG);
   assert.ok(outward.length >= 2 && outward.every((a) => Math.abs(a.bearing - 270) < 1));
+});
+
+test('arrows carry on through a small wiggle at a crossing', () => {
+  const path: [number, number][] = [[0, 0], [100, 0], [115, 0], [115, 12], [103, 12], [103, 200]];
+  const wiggle = prepare(normalise({ format: 'maps-route', version: 1, name: 'W', line: path.map(([x, y]): LngLat => [172.6 + x * M_LNG, -43.5 + y * M_LAT]) }));
+  for (let at = 90; at <= 120; at += 5) assert.ok(arrowsAhead(wiggle, at).length >= 3, `at ${at}`);
 });
