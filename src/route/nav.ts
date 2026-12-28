@@ -1,5 +1,5 @@
 // Route progress: where the rider is along the line, what's next, and whether they're off route.
-import { bearing, cumulative, pointAt, projectOnSegment } from './geo.ts';
+import { bearing, cumulative, pointAt, projectOnSegment, sliceByDistance } from './geo.ts';
 import type { LngLat, Parallel, PathChoice, RouteDoc, Turn } from './types.ts';
 
 export const OFF_ROUTE_M = 25;
@@ -9,6 +9,8 @@ export const WRONG_LANE_M = 20;
 export const PARALLEL_WARN_M = 80;
 /** The last stretch ridden stays grey for this far behind, and the next stretch keeps its colour this far ahead. */
 export const TRAIL_M = 300;
+/** Gap between the direction arrows on the road ahead. */
+export const ARROW_GAP_M = 25;
 
 export interface PlacedTurn extends Turn { at: number; deadEnd: boolean }
 export interface PlacedChoice extends PathChoice { at: number }
@@ -132,6 +134,25 @@ function distanceToLine(p: LngLat, line: LngLat[]): number {
   let best = Infinity;
   for (let k = 0; k < line.length - 1; k++) best = Math.min(best, projectOnSegment(p, line[k], line[k + 1]).dist);
   return best;
+}
+
+export interface RouteArrow { point: LngLat; bearing: number; metres: number }
+
+/**
+ * Direction arrows for the next stretch. They sit at fixed distances along the route, so they stay
+ * put on the road as you ride. Where the route doubles back over itself, only the way you'll go
+ * first gets arrows, so they never point both ways on one road.
+ */
+export function arrowsAhead(prep: Prepared, at = 0): RouteArrow[] {
+  const { line, cum, total } = prep;
+  const arrows: RouteArrow[] = [];
+  for (let s = (Math.floor(at / ARROW_GAP_M) + 1) * ARROW_GAP_M; s < Math.min(total, at + TRAIL_M); s += ARROW_GAP_M) {
+    const point = pointAt(line, cum, s).point;
+    const before = sliceByDistance(line, cum, at, s - 15);
+    if (before.length && distanceToLine(point, before) < 8) continue;
+    arrows.push({ point, bearing: bearing(pointAt(line, cum, s - 3).point, pointAt(line, cum, s + 3).point), metres: s });
+  }
+  return arrows;
 }
 
 export const oppositeSide = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');

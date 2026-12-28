@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalise, parseJson, toGpx } from '../src/route/parse.ts';
-import { activeDeadEnd, activeParallel, nextTurn, paintStretches, prepare, snap, TRAIL_M, wrongLane, type Prepared } from '../src/route/nav.ts';
+import { activeDeadEnd, activeParallel, arrowsAhead, nextTurn, paintStretches, prepare, snap, TRAIL_M, wrongLane, type Prepared } from '../src/route/nav.ts';
 import { turnsFromOsrm } from '../src/route/osrm.ts';
 import type { LngLat, RouteDoc } from '../src/route/types.ts';
 import { the } from '../src/ui/words.ts';
@@ -186,4 +186,23 @@ test('leaving a dead end, the way out is not grey', () => {
   const at = lollipop.cum[4] + 20;
   assert.equal(colourAt(lollipop, at, 1550, 500), 'route');
   assert.equal(colourAt(lollipop, at, 1590, 500), 'done');
+});
+
+test('arrows point along the next stretch only', () => {
+  const arrows = arrowsAhead(lollipop, 500);
+  assert.equal(arrows.length, 11);
+  assert.ok(arrows.every((a) => a.metres > 500 && a.metres < 500 + TRAIL_M && Math.abs(a.bearing - 90) < 1));
+  assert.deepEqual(arrowsAhead(lollipop, 510).slice(0, 5), arrows.slice(0, 5), 'they stay put as you ride');
+});
+
+test('at the junction, arrows go straight on, not down the road back', () => {
+  const at = lollipop.cum[1] - 50; // the route turns north here; the way back arrives from the east
+  assert.ok(arrowsAhead(lollipop, at).filter((a) => a.metres > at + 60).every((a) => a.bearing < 1 || a.bearing > 359));
+});
+
+test('arrows never point both ways at a dead end', () => {
+  const inward = arrowsAhead(lollipop, lollipop.cum[4] - 80).filter((a) => a.point[0] > 172.6 + 1510 * M_LNG);
+  assert.ok(inward.length >= 2 && inward.every((a) => Math.abs(a.bearing - 90) < 1));
+  const outward = arrowsAhead(lollipop, lollipop.cum[4] + 5).filter((a) => a.point[0] > 172.6 + 1510 * M_LNG);
+  assert.ok(outward.length >= 2 && outward.every((a) => Math.abs(a.bearing - 270) < 1));
 });

@@ -6,7 +6,7 @@ import { STYLE_URL } from '../map-config.ts';
 import { routeMapAvailable } from '../offline/save.ts';
 import { bearing, compass, formatDistance, pointAt, sliceByDistance } from '../route/geo.ts';
 import {
-  activeChoice, activeDeadEnd, activeParallel, nextTurn, OFF_ROUTE_M, oppositeSide, paintStretches, PARALLEL_WARN_M, prepare,
+  activeChoice, activeDeadEnd, activeParallel, arrowsAhead, nextTurn, OFF_ROUTE_M, oppositeSide, paintStretches, PARALLEL_WARN_M, prepare,
   routeBearing, snap, wrongLane, type PlacedParallel, type PlacedTurn, type Prepared,
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
@@ -32,6 +32,16 @@ function crossImage(): ImageData {
   return ctx.getImageData(0, 0, size, size);
 }
 
+/** A white chevron pointing up, for the direction arrows. */
+function arrowImage(): ImageData {
+  const size = 44;
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.canvas.width = ctx.canvas.height = size;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 12;
+  ctx.beginPath(); ctx.moveTo(8, 32); ctx.lineTo(22, 13); ctx.lineTo(36, 32); ctx.stroke();
+  return ctx.getImageData(0, 0, size, size);
+}
 
 /** Darken roads and labels so they survive direct sun. */
 function tuneBasemap(map: maplibregl.Map) {
@@ -68,14 +78,23 @@ const routePaint = (prep: Prepared, at?: number) => ({
   features: paintStretches(prep, at).map((s, order) => ({ ...lineFeature(sliceByDistance(prep.line, prep.cum, s.from, s.to)), properties: { kind: s.kind, order } })),
 });
 
+const routeArrows = (prep: Prepared, at?: number) => ({
+  type: 'FeatureCollection' as const,
+  features: arrowsAhead(prep, at).map((a) => ({
+    type: 'Feature' as const, properties: { bearing: a.bearing, metres: a.metres }, geometry: { type: 'Point' as const, coordinates: a.point },
+  })),
+});
+
 function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   const hasSegments = !!prep.doc.segments?.length;
   map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
   map.addSource('paint', { type: 'geojson', data: routePaint(prep, at) });
+  map.addSource('arrows', { type: 'geojson', data: routeArrows(prep, at) });
   // Filled by showParallels() for the section being approached or ridden only: on an
   // out-and-back, one leg's lane to avoid is the route's own line on the other leg.
   map.addSource('avoid', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('parallel', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  if (!map.hasImage('maps-route-arrow')) map.addImage('maps-route-arrow', arrowImage(), { pixelRatio: 4 });
   if (!map.hasImage('maps-avoid-cross')) map.addImage('maps-avoid-cross', crossImage(), { pixelRatio: 2 });
   map.addSource('back', { type: 'geojson', data: lineFeature([]) });
   const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
@@ -90,6 +109,15 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
     paint: {
       'line-color': ['match', ['get', 'kind'], 'done', COLOURS.done, 'new', COLOURS.new, hasSegments ? COLOURS.ridden : COLOURS.route],
       'line-width': w(11),
+    },
+  });
+  // Which way to go, on the road just ahead. Zoomed out, only every second or fourth arrow fits.
+  map.addLayer({
+    id: 'route-arrows', type: 'symbol', source: 'arrows',
+    filter: ['==', ['%', ['get', 'metres'], ['step', ['zoom'], 100, 15, 50, 16, 25]], 0],
+    layout: {
+      'icon-image': 'maps-route-arrow', 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': w(1), // as wide as the line
     },
   });
   // The lane not to take: thick grey, crossed out with red ✕s. Drawn over the route, since it can be
@@ -287,9 +315,11 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     if (!loaded) return;
     // Map layers
     if (at !== undefined) {
-      const paint = routePaint(prep, at);
-      (map.getSource('paint') as GeoJSONSource).setData(paint);
-      (insetMap?.getSource('paint') as GeoJSONSource | undefined)?.setData(paint);
+      const paint = routePaint(prep, at), arrows = routeArrows(prep, at);
+      for (const m of [map, insetMap]) {
+        (m?.getSource('paint') as GeoJSONSource | undefined)?.setData(paint);
+        (m?.getSource('arrows') as GeoJSONSource | undefined)?.setData(arrows);
+      }
     }
     // Cross out the other lane only near the section it belongs to.
     // The section you're in, or else the next one within 300 m. Never two at once: on an
