@@ -1,4 +1,5 @@
 import './style.css';
+import { feedFromLink, feedStatus, removeFeed, setFeed, syncFeed } from './feed.ts';
 import { importFiles, importFromUrl, importShareInbox, importText, type ImportResult } from './importer.ts';
 import {
   offlineSupported, pruneSavedTiles, regionStatus, removeRegionMap, routeMapAvailable, saveRegionMap, saveRouteMap, storageUsed,
@@ -55,6 +56,44 @@ function saveMaps(routes: SavedRoute[], force = false) {
   }
 }
 
+// New routes from your private folder, if you've set one up.
+let feedChecked = 0;
+async function checkFeed(tellMe = false) {
+  if (!feedStatus()) return;
+  if (!navigator.onLine) { if (tellMe) toast("You're offline. New routes will load next time you open Maps online."); return; }
+  feedChecked = Date.now();
+  try {
+    const r = await syncFeed();
+    report(r);
+    if (tellMe && !r.messages.length) toast('No new routes.');
+    if ((tellMe || r.messages.length) && document.querySelector('.list')) showList();
+  } catch {
+    if (tellMe) toast("Couldn't check for new routes. Try again later.");
+  }
+}
+
+/** Follow a setup link. Asks first, because a link could come from anyone. */
+function setUpFeed(url: string): boolean {
+  if (!confirm(`Load new routes automatically from ${new URL(url).hostname}?`)) return false;
+  setFeed(url);
+  return true;
+}
+
+/** If the page was opened with a setup link, set it up. */
+async function openFeedLink(): Promise<boolean> {
+  const url = feedFromLink(location.hash);
+  if (!url) return false;
+  history.replaceState(null, '', location.pathname); // keep the private address out of sight
+  const on = setUpFeed(url);
+  await showList();
+  if (on) checkFeed(true);
+  return true;
+}
+// Coming back to an app that was already open counts as opening it.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && document.querySelector('.list') && Date.now() - feedChecked > 60000) checkFeed();
+});
+
 function offlineStatus(r: SavedRoute): string {
   return saving.get(r.id) ?? (r.offline ? 'Map saved offline' : routeMapAvailable(r) ? 'Map saved (Christchurch)' : 'Map not saved offline');
 }
@@ -73,6 +112,8 @@ async function showList() {
   const linkInput = h('input', { type: 'url', placeholder: 'Paste a route link', 'aria-label': 'Route link' });
   const loadLink = async () => {
     if (!linkInput.value.trim()) return;
+    const feed = feedFromLink(linkInput.value.trim());
+    if (feed) { if (setUpFeed(feed)) { await showList(); checkFeed(true); } return; }
     try { report(await importFromUrl(linkInput.value.trim())); showList(); } catch (e) { toast((e as Error).message); }
   };
 
@@ -94,6 +135,13 @@ async function showList() {
   const removeRoads = async () => {
     if (!confirm('Remove the Wandrer roads from this device?')) return;
     await deleteWandrer();
+    showList();
+  };
+
+  const feed = feedStatus();
+  const stopFeed = () => {
+    if (!confirm("Stop loading new routes automatically? You'll need the setup link to turn it back on.")) return;
+    removeFeed();
     showList();
   };
 
@@ -134,6 +182,12 @@ async function showList() {
         routes.length
           ? h('ul', { class: 'routes' }, ...routes.map(routeItem))
           : h('p', { class: 'empty' }, 'No routes yet. ', h('button', { class: 'link', onclick: loadDemo }, 'Try the demo route'), '.')),
+      feed && h('section', { class: 'feed' },
+        h('h2', {}, 'New routes'),
+        h('p', {}, 'Loaded automatically when you open Maps.', feed.checked && ` Last checked ${new Date(feed.checked).toLocaleString('en-NZ', { dateStyle: 'short', timeStyle: 'short' })}.`),
+        h('div', { class: 'row' },
+          h('button', { onclick: () => checkFeed(true) }, 'Check now'),
+          h('button', { onclick: stopFeed }, 'Turn off'))),
       h('section', { class: 'settings' },
         h('h2', {}, 'Settings'),
         h('label', {}, 'Map ', orient),
@@ -198,7 +252,8 @@ async function ride(id: string, simulate = false) {
   startRide(app, r, { simulate, onExit: () => showList() });
 }
 
-window.addEventListener('popstate', () => showList());
+// Going back, or following a setup link with Maps already open, which only changes the hash.
+window.addEventListener('popstate', async () => { if (!(await openFeedLink())) showList(); });
 
 // Drag and drop anywhere on the route list.
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
@@ -215,6 +270,7 @@ window.addEventListener('drop', async (e) => {
 async function boot() {
   if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js');
   const q = new URLSearchParams(location.search);
+  if (await openFeedLink()) return;
   try {
     if (q.has('shared')) {
       const r = await importShareInbox();
@@ -231,6 +287,7 @@ async function boot() {
     toast((e as Error).message);
   }
   showList();
+  checkFeed();
   if (navigator.onLine) listRoutes().then((routes) => saveMaps(routes));
 }
 

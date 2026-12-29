@@ -51,3 +51,13 @@ A separate file that colours every road, whichever route you're riding. It holds
 ```
 
 `done` (ridden) and `new` (not ridden) are lists of `[lon, lat]` lines. `date` is when it was taken from Wandrer.
+
+## Route lists
+
+For auto-loading. The list and its files sit in one folder with a long random name, served over HTTPS with CORS allowed for the app.
+
+```json
+{ "format": "maps-feed", "version": 1, "files": [{ "file": "example.json", "hash": "3f2a9c" }] }
+```
+
+`file` is a route file or Wandrer roads file in the same folder. `hash` is any text that changes when the file does; each version loads once, so a route deleted in the app stays deleted.

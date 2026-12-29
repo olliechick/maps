@@ -7,6 +7,7 @@ Live at https://maps.olliechick.co.nz (once deployed).
 ## What works
 
 - Load routes from a file (GPX, GeoJSON, or the [route format](docs/route-format.md)), drag and drop, a `?route=<https url>` link (fetched in the browser, CORS needed), or the Android share sheet.
+- Auto-loading: a one-time setup link (`/#feed=<https url>`) points this browser at a [route list](docs/route-format.md#route-lists) in a private folder. New routes then load whenever you open the app. The address is kept in this browser only.
 - Saved routes: rename, delete, export GPX for OsmAnd (path-choice waypoints only), export the route file, back up and restore everything.
 - Ride screen: follows GPS, keeps the screen awake, heading-up or north-up, a large next-turn panel, path-choice banner with a zoomed inset, roads and paths beside the route greyed out with red crosses and a no-entry sign where one splits off, "Stay on the …" banners for parallels the route file flags (with "Wrong lane" if you drift onto one), "Dead end: ride to the end and come back", an off-route warning past 25 m with a dashed line back, and optional spoken prompts.
 - Wandrer roads: open a [Wandrer roads file](docs/route-format.md#wandrer-roads) like a route file, and every road shows light green if you've ridden it or light red if not. It stays in this browser, works offline, and can be hidden in Settings. A newer file replaces it.
@@ -27,6 +28,8 @@ To try the ride screen without riding, load the demo route and pick **⋯ → Si
 The map uses [OpenFreeMap](https://openfreemap.org) vector tiles (free, no key) with OpenStreetMap data. The service worker keeps up to 4000 recently seen tiles, plus saved maps, which it never trims.
 
 ## Private data
+
+A route list's address works like a password: anyone who has it can read the routes. Never commit one.
 
 Never commit personal routes, home or work locations, planner settings or Wandrer exports. Keep them in `routes/`, `private/` or `out/`, which `.gitignore` excludes.
 
