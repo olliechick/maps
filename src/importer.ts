@@ -1,13 +1,21 @@
 import { NotARouteError, parseRouteText } from './route/parse.ts';
-import { putRoute, saveDoc, type Backup, type SavedRoute } from './store.ts';
+import { isWandrerFile, parseWandrer } from './route/wandrer.ts';
+import { putRoute, putWandrer, saveDoc, type Backup, type SavedRoute } from './store.ts';
 
 export interface ImportResult { routes: SavedRoute[]; messages: string[] }
 
 export async function importText(text: string, filename: string): Promise<ImportResult> {
   const trimmed = text.trimStart();
   if (trimmed.startsWith('{')) {
+    let json: unknown;
+    try { json = JSON.parse(trimmed); } catch { /* the parser below explains */ }
+    if (isWandrerFile(json)) {
+      const roads = parseWandrer(json);
+      await putWandrer(roads);
+      return { routes: [], messages: ['Wandrer roads updated.'] };
+    }
     try {
-      const o = JSON.parse(trimmed) as Partial<Backup>;
+      const o = (json ?? {}) as Partial<Backup>;
       if (o.format === 'maps-backup' && Array.isArray(o.routes)) {
         // A backup from another device doesn't bring that device's saved maps with it.
         const routes = o.routes.map((r) => ({ ...r, offline: undefined }));

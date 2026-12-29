@@ -12,14 +12,15 @@ import {
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
 import { loadSettings, saveSettings } from '../settings.ts';
-import type { SavedRoute } from '../store.ts';
+import { wandrerFeatures, type WandrerRoads } from '../route/wandrer.ts';
+import { getWandrer, type SavedRoute } from '../store.ts';
 import { arrowSvg, turnLabel } from './arrows.ts';
 import { h } from './dom.ts';
 import { cap, the } from './words.ts';
 
 maplibregl.setWorkerUrl(workerUrl);
 
-const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0' };
+const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0', wandrerDone: '#8fdc9a', wandrerNew: '#ff9c9c' };
 
 /** A red ✕ with a white outline, repeated along lanes the rider must not take. */
 function crossImage(): ImageData {
@@ -137,6 +138,24 @@ const routeArrows = (prep: Prepared, at?: number) => ({
     type: 'Feature' as const, properties: { bearing: a.bearing, metres: a.metres }, geometry: { type: 'Point' as const, coordinates: a.point },
   })),
 });
+
+/** Every road on Wandrer: light green if ridden, light red if not. Under the route and the street names. */
+function addWandrerLayer(map: maplibregl.Map, roads: WandrerRoads) {
+  if (map.getSource('wandrer')) return;
+  map.addSource('wandrer', { type: 'geojson', data: wandrerFeatures(roads) });
+  const layers = map.getStyle().layers;
+  const lastRoad = layers.map((l) => l.type === 'line' && l['source-layer'] === 'transportation').lastIndexOf(true);
+  // The first thing above the roads that isn't one: a street name, or the route.
+  const above = layers.slice(lastRoad + 1).find((l) => l.type === 'symbol' || l.id === 'route-casing')?.id;
+  map.addLayer({
+    id: 'wandrer-roads', type: 'line', source: 'wandrer',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'status'], 'done', COLOURS.wandrerDone, COLOURS.wandrerNew],
+      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 15, 5, 17, 9, 20, 20],
+    },
+  }, above);
+}
 
 function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   const hasSegments = !!prep.doc.segments?.length;
@@ -267,7 +286,11 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   markerEl.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#000" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/></svg>';
   const marker = new maplibregl.Marker({ element: markerEl, rotationAlignment: 'map' }).setLngLat(prep.line[0]).addTo(map);
   let loaded = false;
-  map.on('load', () => { tuneBasemap(map); addRouteLayers(map, prep); loaded = true; render(); });
+  let roads: WandrerRoads | undefined;
+  if (settings.wandrer) {
+    getWandrer().then((w) => { roads = w; if (w && loaded) addWandrerLayer(map, w); }).catch(() => { /* ride without them */ });
+  }
+  map.on('load', () => { tuneBasemap(map); addRouteLayers(map, prep); if (roads) addWandrerLayer(map, roads); loaded = true; render(); });
   // More of the map has arrived, or you've moved it: look again for lines beside the route. Riding
   // keeps the map moving, so it's rarely idle: the next position picks up new tiles instead.
   map.on('sourcedata', (e) => { if (e.tile && e.sourceId === map.getLayer('highway_minor')?.source) besideStale = true; });
@@ -487,7 +510,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       return;
     }
     insetMap = new maplibregl.Map({ container: inset, style: STYLE_URL, center, zoom: 19, interactive: false, attributionControl: false, bearing: map.getBearing() });
-    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); showAvoid(insetMap, prep, flagged, beside); } });
+    insetMap.on('load', () => { if (insetMap) { tuneBasemap(insetMap); addRouteLayers(insetMap, prep, at); if (roads) addWandrerLayer(insetMap, roads); showAvoid(insetMap, prep, flagged, beside); } });
   }
   function hideInset() {
     inset.hidden = true;

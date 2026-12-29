@@ -1,5 +1,6 @@
 // Routes live in this browser's IndexedDB only. Nothing is uploaded.
 import type { RouteDoc } from './route/types.ts';
+import type { WandrerRoads } from './route/wandrer.ts';
 
 export interface SavedRoute {
   id: string;
@@ -14,22 +15,31 @@ export interface SavedRoute {
 
 const DB = 'maps';
 const STORE = 'routes';
+const EXTRAS = 'extras'; // one-off things, by key
 let dbp: Promise<IDBDatabase> | undefined;
 
 function db(): Promise<IDBDatabase> {
   dbp ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
-    req.onsuccess = () => resolve(req.result);
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = () => {
+      for (const [name, options] of [[STORE, { keyPath: 'id' }], [EXTRAS, undefined]] as const) {
+        if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, options);
+      }
+    };
+    req.onsuccess = () => {
+      // Let a newer version of the app, open in another tab, upgrade the database.
+      req.result.onversionchange = () => { req.result.close(); dbp = undefined; };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbp;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, store = STORE): Promise<T> {
   const d = await db();
   return new Promise((resolve, reject) => {
-    const req = fn(d.transaction(STORE, mode).objectStore(STORE));
+    const req = fn(d.transaction(store, mode).objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -40,6 +50,11 @@ export const listRoutes = async () =>
 export const getRoute = (id: string) => tx<SavedRoute | undefined>('readonly', (s) => s.get(id));
 export const putRoute = (r: SavedRoute) => tx('readwrite', (s) => s.put(r));
 export const deleteRoute = (id: string) => tx('readwrite', (s) => s.delete(id));
+
+// The latest Wandrer roads. A new file replaces the old one.
+export const getWandrer = () => tx<WandrerRoads | undefined>('readonly', (s) => s.get('wandrer'), EXTRAS);
+export const putWandrer = (w: WandrerRoads) => tx('readwrite', (s) => s.put(w, 'wandrer'), EXTRAS);
+export const deleteWandrer = () => tx('readwrite', (s) => s.delete('wandrer'), EXTRAS);
 
 export async function renameRoute(id: string, name: string) {
   const r = await getRoute(id);

@@ -1,10 +1,12 @@
 export interface Settings {
   orientation: 'heading' | 'north';
   voice: boolean;
+  /** Colour every road by whether it's ridden on Wandrer, once a Wandrer roads file is loaded. */
+  wandrer: boolean;
 }
 
 const KEY = 'maps.settings';
-const DEFAULTS: Settings = { orientation: 'heading', voice: false };
+const DEFAULTS: Settings = { orientation: 'heading', voice: false, wandrer: true };
 
 export function loadSettings(): Settings {
   try {

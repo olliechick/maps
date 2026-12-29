@@ -6,7 +6,7 @@ import {
 import { formatDistance } from './route/geo.ts';
 import { toGpx } from './route/parse.ts';
 import { loadSettings, saveSettings } from './settings.ts';
-import { deleteRoute, exportBackup, getRoute, listRoutes, renameRoute, type SavedRoute } from './store.ts';
+import { deleteRoute, deleteWandrer, exportBackup, getRoute, getWandrer, listRoutes, renameRoute, type SavedRoute } from './store.ts';
 import { download, h, safeName, toast } from './ui/dom.ts';
 
 declare const __BUILD_TIME__: string;
@@ -63,6 +63,7 @@ async function showList() {
   history.replaceState(null, '', location.pathname);
   const routes = await listRoutes();
   const settings = loadSettings();
+  const wandrer = await getWandrer();
 
   const fileInput = h('input', { type: 'file', accept: '.gpx,.json,.geojson,application/gpx+xml,application/json,application/geo+json', multiple: true, hidden: true });
   fileInput.addEventListener('change', async () => {
@@ -87,6 +88,14 @@ async function showList() {
   orient.addEventListener('change', () => saveSettings({ ...loadSettings(), orientation: orient.value as 'heading' | 'north' }));
   const voice = h('input', { type: 'checkbox', checked: settings.voice });
   voice.addEventListener('change', () => saveSettings({ ...loadSettings(), voice: voice.checked }));
+
+  const showRoads = h('input', { type: 'checkbox', checked: settings.wandrer });
+  showRoads.addEventListener('change', () => saveSettings({ ...loadSettings(), wandrer: showRoads.checked }));
+  const removeRoads = async () => {
+    if (!confirm('Remove the Wandrer roads from this device?')) return;
+    await deleteWandrer();
+    showList();
+  };
 
   const region = regionStatus();
   const saveRegion = async () => {
@@ -128,7 +137,12 @@ async function showList() {
       h('section', { class: 'settings' },
         h('h2', {}, 'Settings'),
         h('label', {}, 'Map ', orient),
-        h('label', {}, voice, ' Speak turns')),
+        h('label', {}, voice, ' Speak turns'),
+        wandrer && h('label', {}, showRoads, ' Show Wandrer roads'),
+        wandrer && h('div', { class: 'row wandrer' },
+          h('span', {}, h('i', { class: 'swatch done' }), 'Ridden ', h('i', { class: 'swatch new' }), 'Not ridden',
+            wandrer.date && ` · as of ${new Date(`${wandrer.date}T00:00`).toLocaleDateString('en-NZ')}`),
+          h('button', { onclick: removeRoads }, 'Remove'))),
       offlineSupported() && h('section', { class: 'offline' },
         h('h2', {}, 'Offline'),
         h('p', {}, 'Each route\'s map is saved when you add it.'),

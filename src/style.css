@@ -54,6 +54,11 @@ a { color: var(--blue); font-weight: 700; }
 .settings label { display: flex; align-items: center; gap: 10px; font-weight: 700; margin: 10px 0; }
 .settings select { border: 3px solid var(--ink); border-radius: 10px; padding: 8px; font-weight: 700; background: var(--paper); }
 .settings input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--ink); }
+/* Same colours as COLOURS in ride.ts */
+.wandrer { align-items: center; justify-content: space-between; font-weight: 700; }
+.swatch { display: inline-block; width: 24px; height: 8px; border-radius: 4px; margin: 0 6px 2px 0; }
+.swatch.done { background: #8fdc9a; }
+.swatch.new { background: #ff9c9c; margin-left: 8px; }
 footer { margin-top: 36px; font-weight: 600; font-size: .95rem; }
 body.dragging .list { outline: 6px dashed var(--ink); outline-offset: -10px; }
 .toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translate(-50%, 200%); background: var(--ink); color: var(--paper); font-weight: 800; padding: 14px 18px; border-radius: 12px; max-width: 92vw; transition: transform .2s; z-index: 50; }

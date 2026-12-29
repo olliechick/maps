@@ -41,3 +41,13 @@ Unknown fields are ignored. Indices outside `line` are clamped. Loading a route 
 ## GPX export
 
 The app exports a plain track plus one waypoint per path choice, for OsmAnd and similar apps. It adds no turn waypoints, because OsmAnd reads every waypoint aloud.
+
+## Wandrer roads
+
+A separate file that colours every road, whichever route you're riding. It holds ride history, so never commit one.
+
+```json
+{ "format": "maps-wandrer", "version": 1, "date": "2026-12-29", "done": [[[172.6, -43.5], [172.61, -43.5]]], "new": [] }
+```
+
+`done` (ridden) and `new` (not ridden) are lists of `[lon, lat]` lines. `date` is when it was taken from Wandrer.
