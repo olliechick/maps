@@ -220,6 +220,8 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
 const RIDE_ZOOM = 18;
 // The lines beside the route are worked out again every so often, not on every GPS fix.
 const BESIDE_STEP_M = 25;
+// Ride this far without touching the map and it goes back to following you.
+const RECENTRE_AFTER_M = 100;
 
 // Simulated riding speeds in km/h. The fast ones are for skipping through long routes.
 const SIM_SPEEDS = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
@@ -309,34 +311,47 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let besideStep = -1;
   let besideStale = true;
   let shownAvoid = '[[],[]]';
-  let zoomBeforeOff: number | undefined;
-  let followPausedUntil = 0;
+  let rideZoom = RIDE_ZOOM; // what the map follows you at: the zoom you last left it on
+  let keepZoom = false; // recentred while off route: leave the zoom alone until you're back on it
+  let following = true;
+  let riddenSince = 0; // metres since you last moved the map
+  let riddenFrom: LngLat | undefined;
   let arrived = false;
   let scrubbing = false; // dragging the progress bar: hold the ride and stay quiet
   let cameraMs = 900;
   const spoken = new Set<string>();
 
-  // Moving the map stops it following you. On a real ride it comes back by itself after 15 s;
-  // a simulated one waits for Recentre, so you can watch the whole route while you drag along it.
-  const pauseFollow = () => { followPausedUntil = opts.simulate ? Infinity : Date.now() + 15000; recenter.hidden = false; };
+  // Moving or zooming the map stops it following you, until you tap Recentre or ride 100 m
+  // without touching it again.
+  const pauseFollow = () => { following = false; riddenSince = 0; riddenFrom = pos; recenter.hidden = false; };
+  const resumeFollow = () => { following = true; rideZoom = map.getZoom(); keepZoom = true; recenter.hidden = true; };
   map.on('dragstart', pauseFollow);
-  if (opts.simulate) {
-    // Zooming counts too. Watch the gestures themselves, because MapLibre's zoomstart
-    // doesn't reliably say whether a person or the follow camera caused it.
-    const down = new Map<number, { x: number; y: number }>();
-    mapEl.addEventListener('wheel', pauseFollow, { passive: true });
-    mapEl.addEventListener('dblclick', pauseFollow);
-    mapEl.addEventListener('pointerdown', (e) => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
-    mapEl.addEventListener('pointermove', (e) => {
-      const from = down.get(e.pointerId);
-      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5) { down.delete(e.pointerId); pauseFollow(); }
-    });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) mapEl.addEventListener(type, (e) => { down.delete(e.pointerId); });
-  }
-  recenter.addEventListener('click', () => { followPausedUntil = 0; recenter.hidden = true;
-    // Jump: you can be far away, and each new position restarts the glide before it arrives.
-    cameraMs = 0; render(); cameraMs = 900;
+  // Watch the gestures themselves, because MapLibre's zoomstart doesn't reliably say whether a
+  // person or the follow camera caused it. Double taps are the exception: only zoomstart has them.
+  map.on('zoomstart', (e) => { if (e.originalEvent) pauseFollow(); });
+  const down = new Map<number, { x: number; y: number }>();
+  mapEl.addEventListener('wheel', pauseFollow, { passive: true });
+  mapEl.addEventListener('dblclick', pauseFollow);
+  mapEl.addEventListener('pointerdown', (e) => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+  mapEl.addEventListener('pointermove', (e) => {
+    const from = down.get(e.pointerId);
+    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5) pauseFollow();
   });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) mapEl.addEventListener(type, (e) => { down.delete(e.pointerId); });
+  // Jump: you can be far away, and each new position restarts the glide before it arrives.
+  const jump = (draw: () => void) => { cameraMs = 0; draw(); cameraMs = 900; };
+  recenter.addEventListener('click', () => { resumeFollow(); jump(render); });
+
+  /** Count the metres ridden since you moved the map. True once it's time to follow again. */
+  function riddenEnough(p: LngLat, accuracy: number): boolean {
+    if (following) return false;
+    riddenFrom ??= p;
+    // Only bank bigger moves, so GPS wobble while you're stopped doesn't add up.
+    const moved = distance(riddenFrom, p);
+    const ridden = riddenSince + moved;
+    if (moved >= Math.max(10, Math.min(accuracy, 40))) { riddenSince = ridden; riddenFrom = p; }
+    return ridden >= RECENTRE_AFTER_M;
+  }
 
   function updateButtons() {
     orientBtn.textContent = settings.orientation === 'heading' ? '⬆ Ahead' : 'N Up';
@@ -447,19 +462,17 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     const back = offFix && pos ? [pos, offFix.point] : [];
     (map.getSource('back') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: back } });
 
-    // Camera: when off route, zoom out far enough to show the way back.
+    // Camera: when off route, zoom out far enough to show the way back, unless you've since set the
+    // zoom yourself. Back on the route, go back to the zoom you had.
     const offZoom = offFix ? Math.max(13, Math.min(RIDE_ZOOM, RIDE_ZOOM - Math.log2(Math.max(30, offFix.dist) / 30))) : undefined;
     if (pos) {
       marker.setLngLat(pos).setRotation(heading);
-      if (Date.now() > followPausedUntil) {
-        // Back on the route, go back to the zoom you had.
-        if (offZoom !== undefined) zoomBeforeOff ??= map.getZoom();
-        const zoom = offZoom ?? zoomBeforeOff ?? map.getZoom();
-        if (offZoom === undefined) zoomBeforeOff = undefined;
+      if (following) {
+        if (offZoom === undefined) keepZoom = false;
         map.easeTo({
           center: pos,
           bearing: settings.orientation === 'heading' ? heading : 0,
-          zoom: offZoom ?? (zoom < 15 ? RIDE_ZOOM : zoom),
+          zoom: keepZoom ? rideZoom : offZoom ?? rideZoom,
           padding: { top: Math.round(mapEl.clientHeight * 0.35), bottom: 0, left: 0, right: 0 },
           duration: cameraMs,
           easing: (t: number) => t,
@@ -541,7 +554,7 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     }
     gpsText = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
     updateStatus();
-    render();
+    if (riddenEnough(p, accuracy)) { resumeFollow(); jump(render); } else render();
   }
 
   if (import.meta.env.DEV) Object.assign(window, { rideDebug: { onPosition, prep } });
@@ -577,9 +590,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       offCount = wrongCount = 0;
       spoken.clear();
       if ('speechSynthesis' in window) speechSynthesis.cancel();
-      cameraMs = 0;
-      moveTo(to);
-      cameraMs = 900;
+      riddenFrom = undefined; // jumping along the route isn't riding
+      jump(() => moveTo(to));
     };
     const seekToPointer = (e: PointerEvent) => {
       const track = seekInput.getBoundingClientRect();
