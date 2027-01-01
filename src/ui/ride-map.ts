@@ -9,7 +9,7 @@ import { wandrerFeatures, type WandrerRoads } from '../route/wandrer.ts';
 
 maplibregl.setWorkerUrl(workerUrl);
 
-export const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0', wandrerDone: '#8fdc9a', wandrerNew: '#ff9c9c' };
+export const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0', back: '#a800d8', wandrerDone: '#8fdc9a', wandrerNew: '#ff9c9c' };
 
 // Ride this far without touching the map and it goes back to following you.
 const RECENTRE_AFTER_M = 100;

@@ -173,7 +173,7 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
       'icon-rotation-alignment': 'viewport',
     },
   });
-  map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.new, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
+  map.addLayer({ id: 'back-line', type: 'line', source: 'back', layout: lineLayout, paint: { 'line-color': COLOURS.back, 'line-width': w(6), 'line-dasharray': [1, 1.5] } });
 }
 
 // Close enough that a cycleway and the road beside it are drawn apart.
