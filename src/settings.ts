@@ -3,10 +3,12 @@ export interface Settings {
   voice: boolean;
   /** Colour every road by whether it's ridden on Wandrer, once a Wandrer roads file is loaded. */
   wandrer: boolean;
+  /** The zoom the map follows you at when you're riding without a route. */
+  freeZoom: number;
 }
 
 const KEY = 'maps.settings';
-const DEFAULTS: Settings = { orientation: 'heading', voice: false, wandrer: true };
+const DEFAULTS: Settings = { orientation: 'heading', voice: false, wandrer: true, freeZoom: 16 };
 
 export function loadSettings(): Settings {
   try {

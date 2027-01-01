@@ -98,7 +98,15 @@ function offlineStatus(r: SavedRoute): string {
   return saving.get(r.id) ?? (r.offline ? 'Map saved offline' : routeMapAvailable(r) ? 'Map saved (Christchurch)' : 'Map not saved offline');
 }
 
+// Stops the ride on screen, if there is one. The back button leaves a ride as well as ✕.
+let stopRide: (() => void) | undefined;
+function endRide() {
+  stopRide?.();
+  stopRide = undefined;
+}
+
 async function showList() {
+  endRide();
   history.replaceState(null, '', location.pathname);
   const routes = await listRoutes();
   const settings = loadSettings();
@@ -174,6 +182,7 @@ async function showList() {
     h('main', { class: 'list' },
       h('header', {}, h('h1', {}, 'Maps')),
       h('section', { class: 'load' },
+        h('button', { class: 'just-ride', onclick: () => freeRide() }, 'Just ride'),
         h('button', { class: 'big', onclick: () => fileInput.click() }, 'Open a route file'),
         fileInput,
         h('div', { class: 'row' }, linkInput, h('button', { onclick: loadLink }, 'Load'))),
@@ -249,7 +258,16 @@ async function ride(id: string, simulate = false) {
   if (!r) return showList();
   history.pushState({ ride: id }, '', `?ride=${id}${simulate ? '&sim=1' : ''}`);
   const { startRide } = await import('./ui/ride.ts');
-  startRide(app, r, { simulate, onExit: () => showList() });
+  endRide();
+  stopRide = startRide(app, r, { simulate, onExit: () => showList() });
+}
+
+/** Ride with no route: the map follows you and draws where you've been. */
+async function freeRide() {
+  history.pushState({ free: true }, '', '?free=1');
+  const { startFree } = await import('./ui/free.ts');
+  endRide();
+  stopRide = startFree(app, { onExit: () => showList() });
 }
 
 // Going back, or following a setup link with Maps already open, which only changes the hash.
@@ -282,6 +300,7 @@ async function boot() {
       report(r);
       if (r.routes.length === 1) return ride(r.routes[0].id);
     }
+    if (q.has('free')) return await freeRide();
     if (q.get('ride')) return ride(q.get('ride')!, q.has('sim'));
   } catch (e) {
     toast((e as Error).message);

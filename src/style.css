@@ -32,6 +32,8 @@ a { color: var(--blue); font-weight: 700; }
 .list header h1 { font-size: 2.4rem; font-weight: 900; margin: 0 0 16px; }
 .list h2 { font-size: 1.3rem; font-weight: 900; margin: 28px 0 10px; }
 .list section.load .big { width: 100%; font-size: 1.3rem; padding: 18px; background: var(--ink); color: var(--paper); }
+.list .just-ride { width: 100%; font-size: 1.5rem; padding: 20px; background: var(--accent); margin-bottom: 10px; }
+.list .just-ride:active { background: var(--paper); }
 .list section.load .row { margin-top: 10px; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; min-width: 0; border: 3px solid var(--ink); border-radius: 10px; padding: 10px; font-weight: 600; }
@@ -54,7 +56,7 @@ a { color: var(--blue); font-weight: 700; }
 .settings label { display: flex; align-items: center; gap: 10px; font-weight: 700; margin: 10px 0; }
 .settings select { border: 3px solid var(--ink); border-radius: 10px; padding: 8px; font-weight: 700; background: var(--paper); }
 .settings input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--ink); }
-/* Same colours as COLOURS in ride.ts */
+/* Same colours as COLOURS in ride-map.ts */
 .wandrer { align-items: center; justify-content: space-between; font-weight: 700; }
 .swatch { display: inline-block; width: 24px; height: 8px; border-radius: 4px; margin: 0 6px 2px 0; }
 .swatch.done { background: #8fdc9a; }
@@ -86,6 +88,8 @@ body.dragging .list { outline: 6px dashed var(--ink); outline-offset: -10px; }
 .map-wrap .ride-map { position: absolute; inset: 0; width: 100%; height: 100%; }
 .map-wrap .inset { position: absolute; right: 10px; top: 10px; width: 42%; aspect-ratio: 1; border: 5px solid var(--ink); border-radius: 12px; overflow: hidden; z-index: 3; background: var(--paper); }
 .gps-status { position: absolute; left: 10px; top: 10px; background: var(--ink); color: var(--paper); font-weight: 800; padding: 8px 12px; border-radius: 8px; z-index: 3; font-size: 1.1rem; }
+/* With no turn panel, the map reaches the top of the screen. */
+.free .gps-status { top: max(10px, env(safe-area-inset-top)); }
 .sim-controls { position: absolute; left: 10px; bottom: 48px; z-index: 3; display: flex; flex-direction: column-reverse; align-items: stretch; gap: 6px; }
 .sim-controls button { min-width: 56px; min-height: 52px; padding: 0; font-size: 1.8rem; line-height: 1; }
 .sim-controls button:disabled { background: var(--paper); border-style: dashed; cursor: default; }

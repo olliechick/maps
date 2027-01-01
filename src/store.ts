@@ -1,5 +1,6 @@
 // Routes live in this browser's IndexedDB only. Nothing is uploaded.
 import type { RouteDoc } from './route/types.ts';
+import type { Trail } from './route/trail.ts';
 import type { WandrerRoads } from './route/wandrer.ts';
 
 export interface SavedRoute {
@@ -55,6 +56,10 @@ export const deleteRoute = (id: string) => tx('readwrite', (s) => s.delete(id));
 export const getWandrer = () => tx<WandrerRoads | undefined>('readonly', (s) => s.get('wandrer'), EXTRAS);
 export const putWandrer = (w: WandrerRoads) => tx('readwrite', (s) => s.put(w, 'wandrer'), EXTRAS);
 export const deleteWandrer = () => tx('readwrite', (s) => s.delete('wandrer'), EXTRAS);
+
+// Where you've been on the latest ride without a route. The next one replaces it.
+export const getTrail = () => tx<Trail | undefined>('readonly', (s) => s.get('trail'), EXTRAS);
+export const putTrail = (t: Trail) => tx('readwrite', (s) => s.put(t, 'trail'), EXTRAS);
 
 export async function renameRoute(id: string, name: string) {
   const r = await getRoute(id);

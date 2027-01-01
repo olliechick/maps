@@ -1,7 +1,5 @@
 import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { STYLE_URL } from '../map-config.ts';
 import { routeMapAvailable } from '../offline/save.ts';
 import { CROSS_GAP_M, lineKind, linesBeside, linesToCheck, type Beside, type MapLine } from '../route/beside.ts';
@@ -12,15 +10,14 @@ import {
 } from '../route/nav.ts';
 import type { LngLat } from '../route/types.ts';
 import { loadSettings, saveSettings } from '../settings.ts';
-import { wandrerFeatures, type WandrerRoads } from '../route/wandrer.ts';
+import type { WandrerRoads } from '../route/wandrer.ts';
 import { getWandrer, type SavedRoute } from '../store.ts';
 import { arrowSvg, turnLabel } from './arrows.ts';
 import { h } from './dom.ts';
+import {
+  addWandrerLayer, COLOURS, createFollower, createMarker, createRideMap, keepAwake, lineFeature, lineWidth, tuneBasemap, watchGps, weakGps,
+} from './ride-map.ts';
 import { cap, the } from './words.ts';
-
-maplibregl.setWorkerUrl(workerUrl);
-
-const COLOURS = { route: '#111111', ridden: '#1340c8', new: '#e00000', done: '#9a9a9a', casing: '#ffffff', avoid: '#a0a0a0', wandrerDone: '#8fdc9a', wandrerNew: '#ff9c9c' };
 
 /** A red ✕ with a white outline, repeated along lanes the rider must not take. */
 function crossImage(): ImageData {
@@ -55,25 +52,6 @@ function arrowImage(): ImageData {
   ctx.beginPath(); ctx.moveTo(8, 32); ctx.lineTo(22, 13); ctx.lineTo(36, 32); ctx.stroke();
   return ctx.getImageData(0, 0, size, size);
 }
-
-/** Darken roads and labels so they survive direct sun. */
-function tuneBasemap(map: maplibregl.Map) {
-  const set = (id: string, prop: string, value: unknown) => { if (map.getLayer(id)) map.setPaintProperty(id, prop as 'line-color', value as string); };
-  set('background', 'background-color', '#ffffff');
-  set('highway_minor', 'line-color', '#bdbdbd');
-  set('highway_path', 'line-color', '#9e9e9e');
-  set('highway_major_casing', 'line-color', '#8a8a8a');
-  set('highway_major_inner', 'line-color', '#e6e6e6');
-  set('building', 'fill-color', '#ececec');
-  for (const layer of map.getStyle().layers) {
-    if (layer.type !== 'symbol') continue;
-    set(layer.id, 'text-color', '#000000');
-    set(layer.id, 'text-halo-color', '#ffffff');
-    set(layer.id, 'text-halo-width', 2);
-  }
-}
-
-const lineFeature = (coords: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } });
 
 const pointFeature = (point: LngLat, properties: Record<string, unknown>) => ({ type: 'Feature' as const, properties, geometry: { type: 'Point' as const, coordinates: point } });
 
@@ -139,24 +117,6 @@ const routeArrows = (prep: Prepared, at?: number) => ({
   })),
 });
 
-/** Every road on Wandrer: light green if ridden, light red if not. Under the route and the street names. */
-function addWandrerLayer(map: maplibregl.Map, roads: WandrerRoads) {
-  if (map.getSource('wandrer')) return;
-  map.addSource('wandrer', { type: 'geojson', data: wandrerFeatures(roads) });
-  const layers = map.getStyle().layers;
-  const lastRoad = layers.map((l) => l.type === 'line' && l['source-layer'] === 'transportation').lastIndexOf(true);
-  // The first thing above the roads that isn't one: a street name, or the route.
-  const above = layers.slice(lastRoad + 1).find((l) => l.type === 'symbol' || l.id === 'route-casing')?.id;
-  map.addLayer({
-    id: 'wandrer-roads', type: 'line', source: 'wandrer',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': ['match', ['get', 'status'], 'done', COLOURS.wandrerDone, COLOURS.wandrerNew],
-      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 15, 5, 17, 9, 20, 20],
-    },
-  }, above);
-}
-
 function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   const hasSegments = !!prep.doc.segments?.length;
   map.addSource('route', { type: 'geojson', data: lineFeature(prep.line) });
@@ -172,7 +132,7 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
   if (!map.hasImage('maps-no-entry')) map.addImage('maps-no-entry', noEntryImage(), { pixelRatio: 2 });
   map.addSource('back', { type: 'geojson', data: lineFeature([]) });
   const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
-  const w = (base: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, base * 0.35, 17, base, 20, base * 2.2] as unknown as number;
+  const w = lineWidth;
   map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(17) } });
   // The route's own lane beside a parallel: drawn a little thicker, with a black edge.
   map.addLayer({ id: 'parallel-casing', type: 'line', source: 'parallel', layout: lineLayout, paint: { 'line-color': COLOURS.casing, 'line-width': w(23) } });
@@ -220,8 +180,6 @@ function addRouteLayers(map: maplibregl.Map, prep: Prepared, at?: number) {
 const RIDE_ZOOM = 18;
 // The lines beside the route are worked out again every so often, not on every GPS fix.
 const BESIDE_STEP_M = 25;
-// Ride this far without touching the map and it goes back to following you.
-const RECENTRE_AFTER_M = 100;
 
 // Simulated riding speeds in km/h. The fast ones are for skipping through long routes.
 const SIM_SPEEDS = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
@@ -231,7 +189,8 @@ const SEEK_THUMB_PX = 28; // same as --thumb in style.css
 
 export interface RideOptions { simulate?: boolean; onExit: () => void }
 
-export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions) {
+/** Start riding a route. Returns a function that stops GPS and everything else the ride uses. */
+export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions): () => void {
   const prep = prepare(saved.doc);
   const settings = loadSettings();
 
@@ -270,23 +229,10 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   const root = h('div', { class: 'ride' }, panel, banner, h('div', { class: 'map-wrap' }, mapEl, inset, status, simControls, recenter), seek, bar);
   app.replaceChildren(root);
 
-  const map = new maplibregl.Map({
-    container: mapEl,
-    style: STYLE_URL,
-    center: prep.line[0],
-    zoom: RIDE_ZOOM,
-    bearing: settings.orientation === 'heading' ? routeBearing(prep, 0) : 0,
-    attributionControl: { compact: true },
-    pitchWithRotate: false,
-    maxPitch: 0,
-    // Lets dev screenshots capture the WebGL canvas; off in production for speed.
-    canvasContextAttributes: { preserveDrawingBuffer: import.meta.env.DEV },
+  const map = createRideMap(mapEl, {
+    center: prep.line[0], zoom: RIDE_ZOOM, bearing: settings.orientation === 'heading' ? routeBearing(prep, 0) : 0,
   });
-  map.touchZoomRotate.disableRotation();
-  if (import.meta.env.DEV) (window as unknown as { rideMap: unknown }).rideMap = map;
-  const markerEl = h('div', { class: 'me' });
-  markerEl.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#000" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/></svg>';
-  const marker = new maplibregl.Marker({ element: markerEl, rotationAlignment: 'map' }).setLngLat(prep.line[0]).addTo(map);
+  const marker = createMarker().setLngLat(prep.line[0]).addTo(map);
   let loaded = false;
   let roads: WandrerRoads | undefined;
   if (settings.wandrer) {
@@ -311,47 +257,11 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
   let besideStep = -1;
   let besideStale = true;
   let shownAvoid = '[[],[]]';
-  let rideZoom = RIDE_ZOOM; // what the map follows you at: the zoom you last left it on
-  let keepZoom = false; // recentred while off route: leave the zoom alone until you're back on it
-  let following = true;
-  let riddenSince = 0; // metres since you last moved the map
-  let riddenFrom: LngLat | undefined;
   let arrived = false;
   let scrubbing = false; // dragging the progress bar: hold the ride and stay quiet
-  let cameraMs = 900;
   const spoken = new Set<string>();
 
-  // Moving or zooming the map stops it following you, until you tap Recentre or ride 100 m
-  // without touching it again.
-  const pauseFollow = () => { following = false; riddenSince = 0; riddenFrom = pos; recenter.hidden = false; };
-  const resumeFollow = () => { following = true; rideZoom = map.getZoom(); keepZoom = true; recenter.hidden = true; };
-  map.on('dragstart', pauseFollow);
-  // Watch the gestures themselves, because MapLibre's zoomstart doesn't reliably say whether a
-  // person or the follow camera caused it. Double taps are the exception: only zoomstart has them.
-  map.on('zoomstart', (e) => { if (e.originalEvent) pauseFollow(); });
-  const down = new Map<number, { x: number; y: number }>();
-  mapEl.addEventListener('wheel', pauseFollow, { passive: true });
-  mapEl.addEventListener('dblclick', pauseFollow);
-  mapEl.addEventListener('pointerdown', (e) => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
-  mapEl.addEventListener('pointermove', (e) => {
-    const from = down.get(e.pointerId);
-    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5) pauseFollow();
-  });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) mapEl.addEventListener(type, (e) => { down.delete(e.pointerId); });
-  // Jump: you can be far away, and each new position restarts the glide before it arrives.
-  const jump = (draw: () => void) => { cameraMs = 0; draw(); cameraMs = 900; };
-  recenter.addEventListener('click', () => { resumeFollow(); jump(render); });
-
-  /** Count the metres ridden since you moved the map. True once it's time to follow again. */
-  function riddenEnough(p: LngLat, accuracy: number): boolean {
-    if (following) return false;
-    riddenFrom ??= p;
-    // Only bank bigger moves, so GPS wobble while you're stopped doesn't add up.
-    const moved = distance(riddenFrom, p);
-    const ridden = riddenSince + moved;
-    if (moved >= Math.max(10, Math.min(accuracy, 40))) { riddenSince = ridden; riddenFrom = p; }
-    return ridden >= RECENTRE_AFTER_M;
-  }
+  const follow = createFollower(map, mapEl, recenter, RIDE_ZOOM, () => follow.jump(render));
 
   function updateButtons() {
     orientBtn.textContent = settings.orientation === 'heading' ? '⬆ Ahead' : 'N Up';
@@ -467,14 +377,14 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
     const offZoom = offFix ? Math.max(13, Math.min(RIDE_ZOOM, RIDE_ZOOM - Math.log2(Math.max(30, offFix.dist) / 30))) : undefined;
     if (pos) {
       marker.setLngLat(pos).setRotation(heading);
-      if (following) {
-        if (offZoom === undefined) keepZoom = false;
+      if (follow.on) {
+        if (offZoom === undefined) follow.keepZoom = false; // recentred while off route: leave the zoom alone until you're back on it
         map.easeTo({
           center: pos,
           bearing: settings.orientation === 'heading' ? heading : 0,
-          zoom: keepZoom ? rideZoom : offZoom ?? rideZoom,
+          zoom: follow.keepZoom ? follow.zoom : offZoom ?? follow.zoom,
           padding: { top: Math.round(mapEl.clientHeight * 0.35), bottom: 0, left: 0, right: 0 },
-          duration: cameraMs,
+          duration: follow.ms,
           easing: (t: number) => t,
         });
       }
@@ -552,15 +462,15 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       if (!arrived && !scrubbing) say('You have arrived.');
       arrived = true;
     }
-    gpsText = opts.simulate ? 'Simulating' : accuracy > 30 ? `Weak GPS (±${Math.round(accuracy)} m)` : '';
+    gpsText = opts.simulate ? 'Simulating' : weakGps(accuracy);
     updateStatus();
-    if (riddenEnough(p, accuracy)) { resumeFollow(); jump(render); } else render();
+    if (follow.riddenEnough(p, accuracy)) { follow.resume(); follow.jump(render); } else render();
   }
 
   if (import.meta.env.DEV) Object.assign(window, { rideDebug: { onPosition, prep } });
 
   // Position source
-  let watchId: number | undefined;
+  let stopGps = () => {};
   let simTimer: ReturnType<typeof setInterval> | undefined;
   if (opts.simulate) {
     let s = 0;
@@ -590,8 +500,8 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       offCount = wrongCount = 0;
       spoken.clear();
       if ('speechSynthesis' in window) speechSynthesis.cancel();
-      riddenFrom = undefined; // jumping along the route isn't riding
-      jump(() => moveTo(to));
+      follow.forget(); // jumping along the route isn't riding
+      follow.jump(() => moveTo(to));
     };
     const seekToPointer = (e: PointerEvent) => {
       const track = seekInput.getBoundingClientRect();
@@ -613,41 +523,22 @@ export function startRide(app: HTMLElement, saved: SavedRoute, opts: RideOptions
       if (scrubbing || s >= prep.total) return; // at the end, wait in case you drag back
       moveTo(Math.min(prep.total, s + (SIM_SPEEDS[speedIndex] / 3.6) * (SIM_TICK_MS / 1000)));
     }, SIM_TICK_MS);
-  } else if ('geolocation' in navigator) {
-    watchId = navigator.geolocation.watchPosition(
-      (p) => onPosition([p.coords.longitude, p.coords.latitude], p.coords.accuracy, p.coords.heading, p.coords.speed),
-      (err) => {
-        gpsText = err.code === err.PERMISSION_DENIED ? 'Location blocked. Allow location for this site.' : 'No GPS signal yet…';
-        updateStatus();
-      },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 },
-    );
   } else {
-    gpsText = 'This browser has no GPS access.';
-    updateStatus();
+    stopGps = watchGps(onPosition, (text) => { gpsText = text; updateStatus(); });
   }
+  const letSleep = keepAwake();
 
-  // Keep the screen on
-  let wakeLock: WakeLockSentinel | undefined;
-  const requestWake = async () => {
-    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch { /* not allowed */ }
-  };
-  const onVisible = () => { if (document.visibilityState === 'visible') requestWake(); };
-  document.addEventListener('visibilitychange', onVisible);
-  requestWake();
+  exitBtn.addEventListener('click', opts.onExit);
+  render();
 
-  exitBtn.addEventListener('click', () => {
+  return () => {
     window.removeEventListener('online', updateStatus);
     window.removeEventListener('offline', updateStatus);
-    if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
+    stopGps();
     clearInterval(simTimer);
-    document.removeEventListener('visibilitychange', onVisible);
-    wakeLock?.release().catch(() => {});
+    letSleep();
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     hideInset();
     map.remove();
-    opts.onExit();
-  });
-
-  render();
+  };
 }
